@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useLocation } from '@/lib/location-context'
 import { useLanguage } from '@/lib/language-context'
 
@@ -135,28 +136,42 @@ export function WhatsHappeningNearYou(){
   const d = D[language] || D.en
   const [events, setEvents] = useState<EventItem[]>([])
   const [loading, setLoading] = useState(true)
-  const [open, setOpen] = useState<string | null>(null)
-  const toggle = (k: string) => setOpen(open === k ? null : k)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [showDetail, setShowDetail] = useState(false)
+
+  useEffect(()=>{
+    if(!showDetail) return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const t = setTimeout(()=>{
+      if(selectedId) document.getElementById(`near-event-${selectedId}`)?.scrollIntoView({ block:'center' })
+    }, 50)
+    return ()=>{ document.body.style.overflow = prev; clearTimeout(t) }
+  },[showDetail, selectedId])
 
   const load = async()=>{
     if (!zip) return
     try{
       setLoading(true)
+      let all: EventItem[] = []
       const res = await fetch(`/api/events?zip=${encodeURIComponent(zip)}&lat=${lat}&lon=${lng}`)
       if (res.ok) {
         const json = await res.json()
-        setEvents((json.events || []).slice(0,5)); setLoading(false)
+        all = json.events || []
+        setEvents(all.slice(0,20)); setLoading(false)
       }
       const extRes = await fetch(`/api/external-events?zip=${encodeURIComponent(zip)}&city=${encodeURIComponent(city || '')}&lat=${lat}&lon=${lng}`)
       if (extRes.ok) {
         const json = await extRes.json()
         if(json.events && json.events.length > 0) {
-          setEvents((prev: EventItem[]) => [...prev, ...json.events].slice(0,5))
+          const seen = new Set(all.map(e => e.id))
+          all = [...all, ...json.events.filter((e: EventItem) => !seen.has(e.id))]
+          setEvents(all.slice(0,20))
         }
       }
       setLoading(false)
-    }catch{ 
-      setEvents([{ id: 'fallback-1', title: `${d.eventsIn} ${city || zip}`, icon: '🎉', source: 'Local' }])
+    }catch{
+      setEvents([])
       setLoading(false)
     }
   }
@@ -166,93 +181,98 @@ export function WhatsHappeningNearYou(){
     load()
     const id = setInterval(load, 30*60*1000)
     return ()=>{ try { clearInterval(id) } catch {} }
-  },[zip, city, lat, lng, d.eventsIn])
+  },[zip, city, lat, lng])
+
+  const open = (id: string | null) => { setSelectedId(id); setShowDetail(true) }
+  const selected = events.find(e => e.id === selectedId) || null
 
   if (!zip) return (
     <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
-      <button onClick={() => toggle('locating')} className="font-bold text-left">📍 {d.what} {open === 'locating' ? '▴' : '▾'}</button>
+      <p className="font-bold">📍 {d.what}</p>
       <p className="text-xs text-white/50 mt-1">{d.locating}</p>
-      {open === 'locating' && <p className="text-xs text-white/70 mt-2">Waiting for your ZIP / city so events near you can load.</p>}
     </div>
   )
 
   return (
-    <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
-      <button onClick={() => toggle('title')} className="font-bold text-left">
-        📍 {d.what} {open === 'title' ? '▴' : '▾'}
-      </button>
+    <>
+      <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white" style={{ pointerEvents:'auto' }}>
+        <p className="font-bold cursor-pointer" onClick={()=>open(events[0]?.id || null)}>📍 {d.what}{events.length>0 ? ` (${events.length})` : ''}</p>
+        <p className="text-xs text-white/50 mt-1 cursor-pointer" onClick={()=>open(events[0]?.id || null)}>
+          {d.near} {zip} {city ? `• ${city}` : ''} • {d.infoHighway}
+        </p>
 
-      <button onClick={() => toggle('near')} className="block text-left text-xs text-white/50 mt-1 hover:text-white">
-        {d.near} {zip} {city? `• ${city}`:''} • {d.infoHighway}
-      </button>
-
-      {open === 'title' && (
-        <div className="text-xs text-white/80 mt-3 space-y-1">
-          <div>🎉 {events.length} events showing near {city || zip}</div>
-          <div>Tap any event below for more info.</div>
-        </div>
-      )}
-
-      {open === 'near' && (
-        <div className="text-xs text-white/80 mt-3 space-y-1">
-          <div>📍 {d.near} {zip}{city ? ` • ${city}` : ''}</div>
-          <div>{d.live}</div>
-        </div>
-      )}
-
-      {loading? <p className="text-sm mt-3 text-white/60">{d.loading}</p> : events.length===0? (
-        <button onClick={load} className="block text-left text-sm mt-3 text-white/70 hover:text-white">
-          {d.checking} {city || zip} events... tap to check again
-        </button>
-      ):(
-        <div className="mt-3 space-y-2.5">
-          {events.map(ev=>(
-            <div key={ev.id} className="bg-white/5 hover:bg-white/10 rounded-xl p-3 border border-white/5 transition">
-              <button onClick={() => toggle(ev.id)} className="w-full text-left">
-                <p className="text-sm font-bold text-white/90 line-clamp-2">
-                  {ev.icon || '🎉'} {tTitle(ev.title, language)} {open === ev.id ? '▴' : '▾'}
-                </p>
+        {loading ? <p className="text-sm mt-3 text-white/60">{d.loading}</p>
+        : events.length===0 ? (
+          <button onClick={load} className="block text-left text-sm mt-3 text-white/70 hover:text-white">
+            {d.checking} {city || zip} events... tap to check again
+          </button>
+        ) : (
+          <div className="mt-3 space-y-2.5">
+            {events.slice(0,5).map(ev=>(
+              <div key={ev.id} onClick={()=>open(ev.id)} className="bg-white/5 hover:bg-white/10 rounded-xl p-3 border border-white/5 transition cursor-pointer">
+                <p className="text-sm font-bold text-white/90 line-clamp-2">{ev.icon || '🎉'} {tTitle(ev.title, language)}</p>
                 <div className="flex gap-2 mt-1.5">
                   {ev.venue && <p className="text-xs text-white/50">{tTitle(ev.venue, language)}</p>}
                   {ev.source && <p className="text-xs text-white/30">• {tTitle(ev.source, language)}</p>}
                 </div>
-              </button>
+                {(ev.date || ev.time) && <p className="text-xs text-white/40 mt-1">📅 {[ev.date, ev.time].filter(Boolean).join(' • ')}</p>}
+              </div>
+            ))}
+            <p className="text-xs text-white/25 mt-1">{d.live}</p>
+          </div>
+        )}
+      </div>
 
-              {open === ev.id && (
-                <div className="text-xs text-white/80 mt-3 space-y-1">
-                  <div>{ev.icon || '🎉'} {tTitle(ev.title, language)}</div>
-                  {ev.venue && <div>📍 {tTitle(ev.venue, language)}</div>}
-                  {ev.address && <div>{ev.address}</div>}
-                  {(ev.date || ev.time) && <div>📅 {[ev.date, ev.time].filter(Boolean).join(' • ')}</div>}
-                  {ev.description && <div>{ev.description}</div>}
-                  {ev.source && <div>Source: {tTitle(ev.source, language)}</div>}
-                  {!ev.date && !ev.description && !ev.address && (
-                    <div>{d.near} {city || zip} • {d.live}</div>
-                  )}
-                  {ev.url && (
-                    <a href={ev.url} target="_blank" rel="noreferrer" className="inline-block bg-white/10 text-white px-3 py-1 rounded-full font-black mt-1">
-                      Open event ↗
-                    </a>
-                  )}
+      {showDetail && createPortal(
+        <div className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" style={{ pointerEvents:'auto' }} onClick={()=>setShowDetail(false)}>
+          <div className="bg-gradient-to-br from-fuchsia-950 via-zinc-900 to-black border border-white/15 rounded-2xl w-full max-w-md shadow-2xl flex flex-col" style={{ pointerEvents:'auto', height:'85vh', maxHeight:'85vh' }} onClick={e=>e.stopPropagation()}>
+            <div className="flex items-start justify-between p-5 pb-3 shrink-0">
+              <div>
+                <div className="text-xs font-black tracking-widest text-fuchsia-400">📍 {d.what}</div>
+                <div className="text-white font-black text-sm mt-1">{d.near} {zip}{city ? ` • ${city}` : ''}{events.length>0 ? ` · ${events.length}` : ''}</div>
+              </div>
+              <button onClick={()=>setShowDetail(false)} className="bg-white/10 text-white w-8 h-8 rounded-full font-black leading-none shrink-0">×</button>
+            </div>
+
+            <div className="overflow-y-auto overscroll-contain px-5 flex-1" style={{ WebkitOverflowScrolling:'touch' } as any} onWheel={e=>e.stopPropagation()}>
+              {events.length===0 ? (
+                <div className="bg-white/5 border border-white/10 rounded-xl p-3">
+                  <div className="text-white/80 font-bold text-sm">{d.checking} {city || zip} events...</div>
+                  <div className="text-white/50 text-xs mt-1">{d.live}</div>
+                </div>
+              ) : (
+                <div className="space-y-3 pb-2">
+                  {events.map(ev=>{
+                    const isSel = ev.id === selectedId
+                    return (
+                      <div key={ev.id} id={`near-event-${ev.id}`} onClick={()=>setSelectedId(ev.id)}
+                        className={isSel ? 'bg-fuchsia-500/15 border border-fuchsia-400/50 rounded-xl p-3 cursor-pointer' : 'bg-white/5 border border-white/10 rounded-xl p-3 cursor-pointer'}>
+                        <div className="text-white font-black text-sm leading-snug">{ev.icon || '🎉'} {tTitle(ev.title, language)}</div>
+                        {(ev.date || ev.time) && <div className="text-fuchsia-300 text-xs font-bold mt-2">📅 {[ev.date, ev.time].filter(Boolean).join(' • ')}</div>}
+                        {ev.venue && <div className="text-white/70 text-xs mt-1">📍 {tTitle(ev.venue, language)}</div>}
+                        {ev.address && <div className="text-white/50 text-xs">{ev.address}</div>}
+                        {ev.description && <div className="text-white/80 text-sm mt-3 leading-relaxed whitespace-pre-wrap">{ev.description}</div>}
+                        {ev.source && <div className="text-white/40 text-xs mt-3">{tTitle(ev.source, language)}</div>}
+                      </div>
+                    )
+                  })}
+                  <p className="text-xs text-white/25">{d.live}</p>
                 </div>
               )}
             </div>
-          ))}
 
-          <button onClick={() => toggle('live')} className="block text-left text-xs text-white/25 mt-1 hover:text-white/60">
-            {d.live} {open === 'live' ? '▴' : '▾'}
-          </button>
-
-          {open === 'live' && (
-            <div className="text-xs text-white/80 mt-2 space-y-2">
-              <div>{d.live}</div>
-              <div>Updates every 30 minutes.</div>
-              <button onClick={load} className="bg-white/10 text-white px-3 py-1 rounded-full font-black">Refresh now</button>
+            <div className="flex gap-2 p-5 pt-3 shrink-0">
+              <button onClick={load} className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">↻</button>
+              {selected?.url && (
+                <a href={selected.url} target="_blank" rel="noreferrer" className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">↗</a>
+              )}
+              <button onClick={()=>setShowDetail(false)} className="flex-1 bg-white text-black text-xs font-black px-3 py-2 rounded-full hover:bg-fuchsia-400 transition">OK</button>
             </div>
-          )}
-        </div>
+          </div>
+        </div>,
+        document.body
       )}
-    </div>
+    </>
   )
 }
 
