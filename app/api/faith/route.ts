@@ -6,9 +6,32 @@ export async function GET(req: Request) {
   const translate = async (text: string): Promise<string> => {
     if (lang === 'en' || !text) return text
     const tr = await fetch(
-      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=en|${target}`
+      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=en|${target}`,
+      { next: { revalidate: 86400 } } as any
     ).then(r => r.json()).catch(() => null)
     return tr?.responseData?.translatedText || text
+  }
+
+  // Translate a whole chapter: group verses into <480-char chunks
+  const translateVerses = async (verses: { verse: number; text: string }[]) => {
+    if (lang === 'en') return verses
+    const out: { verse: number; text: string }[] = []
+    let chunk: { verse: number; text: string }[] = []
+    let size = 0
+    const flush = async () => {
+      if (!chunk.length) return
+      const joined = chunk.map(v => v.text).join('\n|||\n')
+      const translated = await translate(joined)
+      const parts = translated.split('|||').map(s => s.trim())
+      chunk.forEach((v, i) => out.push({ verse: v.verse, text: parts[i] || v.text }))
+      chunk = []; size = 0
+    }
+    for (const v of verses) {
+      if (size + v.text.length > 440 && chunk.length) await flush()
+      chunk.push(v); size += v.text.length + 6
+    }
+    await flush()
+    return out
   }
 
   const PROMPTS: Record<string, string> = {
@@ -38,22 +61,19 @@ export async function GET(req: Request) {
     const chapter = m ? Number(m[2]) : null
     const verseNum = m ? Number(m[3]) : null
 
-    // In-depth inside the platform: 2 verses before, today's, 2 after
+    // Whole chapter, in the user's language, inside the platform
     let context: { verse: number; text: string }[] = []
-    if (book && chapter && verseNum) {
+    if (book && chapter) {
       const passage = await fetch(
-        `https://bible-api.com/${encodeURIComponent(book + ' ' + chapter)}?translation=kjv`
+        `https://bible-api.com/${encodeURIComponent(book + ' ' + chapter)}?translation=kjv`,
+        { next: { revalidate: 86400 } } as any
       ).then(r => r.json()).catch(() => null)
 
-      const around = (passage?.verses || []).filter(
-        (v: any) => Math.abs(v.verse - verseNum) <= 2
-      )
-      context = await Promise.all(
-        around.map(async (v: any) => ({
-          verse: v.verse,
-          text: await translate((v.text || '').trim()),
-        }))
-      )
+      const all = (passage?.verses || []).map((v: any) => ({
+        verse: v.verse,
+        text: (v.text || '').trim(),
+      }))
+      context = await translateVerses(all)
     }
 
     const [text, prompt] = await Promise.all([
