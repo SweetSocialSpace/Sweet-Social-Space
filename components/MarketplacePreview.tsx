@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from '@/lib/location-context'
 import { useLanguage } from '@/lib/language-context'
+import { createClient } from '@/lib/supabase/client'
 
 const D: Record<string, any> = {
   en: { marketplace:"🛒 Marketplace", loading:"Loading...", near:"Near", live:"Live", highway:"Information Highway: Local + External Sources", scanningData:"Scanning marketplace data...", scanningLocal:"Scanning local deals...", dealsIn:"Local Deals in", local:"Local", available:"Available" },
@@ -86,6 +87,31 @@ export function MarketplacePreview(){
   const [open, setOpen] = useState<string | null>(null)
   const [sourceFilter, setSourceFilter] = useState<string | null>(null)
   const toggle = (k: string) => setOpen(open === k ? null : k)
+  const [showForm, setShowForm] = useState(false)
+  const [newTitle, setNewTitle] = useState('')
+  const [newPrice, setNewPrice] = useState('')
+  const [posting, setPosting] = useState(false)
+  const [postMsg, setPostMsg] = useState('')
+
+  const postItem = async () => {
+    if (!newTitle.trim() || !zip || zip === 'GLOBAL') return
+    setPosting(true); setPostMsg('')
+    const supabase = createClient() as any
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) { setPostMsg('Log in to post an item.'); setPosting(false); return }
+    const price_cents = Math.round((parseFloat(newPrice) || 0) * 100)
+    const { error } = await supabase.from('marketplace_listings').insert({
+      title: newTitle.trim(),
+      price_cents,
+      status: 'active',
+      zip_code: zip,
+    })
+    setPosting(false)
+    if (error) { setPostMsg(error.message); return }
+    setNewTitle(''); setNewPrice(''); setShowForm(false)
+    setPostMsg('Posted ✓')
+    load()
+  }
 
   const load = async()=>{
     if (!zip) return
@@ -127,6 +153,21 @@ export function MarketplacePreview(){
       <button onClick={() => toggle('highway')} className="block text-left text-xs text-white/50 mt-1 hover:text-white">
         {d.highway}
       </button>
+            <button onClick={() => setShowForm(!showForm)} className="mt-3 bg-white text-black text-xs font-black px-3 py-2 rounded-full">
+        {showForm ? 'Cancel' : '+ Post an Item'}
+      </button>
+      {postMsg && <p className="text-xs text-white/70 mt-2">{postMsg}</p>}
+
+      {showForm && (
+        <div className="mt-3 space-y-2 bg-white/5 rounded-xl p-3">
+          <input value={newTitle} onChange={e => setNewTitle(e.target.value)} placeholder="What are you selling?" className="w-full bg-black/40 text-white text-xs rounded-lg px-3 py-2 border border-white/10 outline-none" />
+          <input value={newPrice} onChange={e => setNewPrice(e.target.value)} placeholder="Price, example 50" inputMode="decimal" className="w-full bg-black/40 text-white text-xs rounded-lg px-3 py-2 border border-white/10 outline-none" />
+          <p className="text-xs text-white/50">📍 {zip}{city ? ` • ${city}` : ''}</p>
+          <button onClick={postItem} disabled={posting || !newTitle.trim()} className="w-full bg-white text-black text-xs font-black px-3 py-2 rounded-full disabled:opacity-50">
+            {posting ? 'Posting...' : 'Post to my ZIP'}
+          </button>
+        </div>
+      )}
 
       {open === 'title' && (
         <div className="text-xs text-white/80 mt-3 space-y-2">
