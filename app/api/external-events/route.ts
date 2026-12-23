@@ -2,54 +2,49 @@ import { NextResponse } from 'next/server'
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url)
-  const zip = searchParams.get('zip') || ''
-  const city = searchParams.get('city') || ''
   const lat = searchParams.get('lat')
   const lon = searchParams.get('lon')
+  const zip = searchParams.get('zip') || ''
   const events: any[] = []
 
   if (!lat || !lon || lat === 'null' || lon === 'null' || lat === 'undefined' || lon === 'undefined') {
-    return NextResponse.json({ events: [], zip, city })
+    return NextResponse.json({ events: [], zip })
   }
 
-  const apiKey = process.env.TICKETMASTER_API_KEY || process.env.NEXT_PUBLIC_TICKETMASTER_API_KEY || ''
+  const clientId = process.env.SEATGEEK_CLIENT_ID || process.env.NEXT_PUBLIC_SEATGEEK_CLIENT_ID || ''
 
-  if (apiKey) {
+  if (clientId) {
     try {
-      const start = new Date().toISOString().split('.')[0] + 'Z'
-      const url = `https://app.ticketmaster.com/discovery/v2/events.json?latlong=${encodeURIComponent(lat)},${encodeURIComponent(lon)}&radius=15&unit=miles&size=20&sort=date,asc&startDateTime=${encodeURIComponent(start)}&apikey=${encodeURIComponent(apiKey)}`
+      const url = `https://api.seatgeek.com/2/events?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&range=15mi&per_page=20&sort=datetime_local.asc&client_id=${encodeURIComponent(clientId)}`
       const res = await fetch(url, { next: { revalidate: 1800 } })
       if (res.ok) {
         const json = await res.json()
-        const list = json?._embedded?.events || []
-        list.forEach((e: any) => {
-          const venue = e._embedded?.venues?.[0] || {}
-          const dt = e.dates?.start?.dateTime ? new Date(e.dates.start.dateTime) : null
-          const cls = e.classifications?.[0] || {}
-          const price = e.priceRanges?.[0]
+        json.events?.forEach((e: any) => {
+          const dt = e.datetime_local ? new Date(e.datetime_local) : null
+          const performers = (e.performers || []).map((p: any) => p.name).filter(Boolean)
+          const genres = (e.performers || []).flatMap((p: any) => (p.genres || []).map((g: any) => g.name)).filter(Boolean)
           const parts: string[] = []
-          if (e.info) parts.push(e.info)
-          if (e.pleaseNote) parts.push(e.pleaseNote)
-          const genre = [cls.segment?.name, cls.genre?.name, cls.subGenre?.name].filter((g: any) => g && g !== 'Undefined').join(' · ')
-          if (genre) parts.push(genre)
-          if (price) parts.push(`Tickets $${price.min}–$${price.max} ${price.currency || ''}`.trim())
-          if (e.dates?.status?.code && e.dates.status.code !== 'onsale') parts.push(`Status: ${e.dates.status.code}`)
+          if (performers.length) parts.push(performers.join(', '))
+          if (genres.length) parts.push(Array.from(new Set(genres)).join(' · '))
+          if (e.stats?.lowest_price) parts.push(`Tickets from $${e.stats.lowest_price}`)
+          if (e.stats?.listing_count) parts.push(`${e.stats.listing_count} listings`)
           events.push({
-            id: `tm-${e.id}`,
-            title: e.name,
-            venue: venue.name || '',
-            address: [venue.address?.line1, venue.city?.name, venue.state?.stateCode, venue.postalCode].filter(Boolean).join(', '),
-            date: dt && !isNaN(dt.getTime()) ? dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : (e.dates?.start?.localDate || ''),
+            id: `sg-${e.id}`,
+            title: e.title,
+            type: e.type?.replace(/_/g, ' ') || 'Event',
+            venue: e.venue?.name || '',
+            address: [e.venue?.address, e.venue?.extended_address, e.venue?.city, e.venue?.state, e.venue?.postal_code].filter(Boolean).join(', '),
+            date: dt && !isNaN(dt.getTime()) ? dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '',
             time: dt && !isNaN(dt.getTime()) ? dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '',
             url: e.url || '',
-            description: parts.join('\n\n'),
-            source: 'Ticketmaster',
-            icon: cls.segment?.name === 'Music' ? '🎤' : cls.segment?.name === 'Sports' ? '⚾' : cls.segment?.name === 'Arts & Theatre' ? '🎭' : '🎉',
+            description: parts.join('\n'),
+            source: 'SeatGeek',
+            icon: e.type === 'concert' ? '🎤' : e.type?.includes('sport') ? '⚾' : e.type === 'theater' ? '🎭' : '🎉',
           })
         })
       }
     } catch {}
   }
 
-  return NextResponse.json({ events: events.slice(0, 20), zip, city })
+  return NextResponse.json({ events: events.slice(0, 20), zip, lat: parseFloat(lat), lon: parseFloat(lon) })
 }
