@@ -128,7 +128,7 @@ function tCat(raw: string | null, lang: string): string {
   return raw // keep original name if not a known category
 }
 
-type Biz = { id: string; name: string; category: string | null; latitude?: number | null; longitude?: number | null }
+type Biz = { id: string; name: string; category: string | null; latitude?: number | null; longitude?: number | null; address?: string | null; phone?: string | null; website?: string | null; hours?: string | null; description?: string | null; verified?: boolean | null }
 
 export function BusinessDirectory(){
   const { zip, city } = useLocation()
