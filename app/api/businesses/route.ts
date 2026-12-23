@@ -60,10 +60,11 @@ export async function GET(req: NextRequest) {
 
   const q = `[out:json][timeout:25];(
     nwr["amenity"~"^(police|fire_station|library|community_centre)$"]["name"](around:16000,${la},${ln});
+    nwr["name"~"sheriff|police department|fire department|fire station",i](around:16000,${la},${ln});
     nwr["amenity"~"^(restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:8000,${la},${ln});
     nwr["shop"~"^(supermarket|convenience|bakery|hairdresser|beauty)$"]["name"](around:8000,${la},${ln});
     nwr["leisure"="fitness_centre"]["name"](around:8000,${la},${ln});
-  );out center tags 120;`
+  );out center tags 140;`
 
   const servers = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']
   for (const server of servers) {
@@ -86,7 +87,12 @@ export async function GET(req: NextRequest) {
         const key = t.name.toLowerCase()
         if (seen.has(key)) continue
         seen.add(key)
-        const cat = OSM_CATS[t.amenity] || (t.shop === 'hairdresser' || t.shop === 'beauty' ? 'salon' : t.shop ? 'grocery' : t.leisure === 'fitness_centre' ? 'gym' : t.amenity || t.shop || '')
+        let cat = OSM_CATS[t.amenity] || (t.shop === 'hairdresser' || t.shop === 'beauty' ? 'salon' : t.shop ? 'grocery' : t.leisure === 'fitness_centre' ? 'gym' : t.amenity || t.shop || '')
+        if (!cat || cat === 'government') {
+          if (/sheriff|police/i.test(t.name)) cat = 'police'
+          else if (/fire/i.test(t.name)) cat = 'fire'
+          else if (/library/i.test(t.name)) cat = 'library'
+        }
         const address = [
           [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' '),
           t['addr:city'], t['addr:state'], t['addr:postcode'],
