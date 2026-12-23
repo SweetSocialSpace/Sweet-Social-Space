@@ -216,8 +216,18 @@ export async function GET(req: NextRequest) {
     return a._dist - b._dist
   })
 
-  // Majors first, but cap them at 15 so regular businesses get in too.
-  const majors = found.filter(b => rank(b) < 3).slice(0, 15)
+  // Guaranteed slots per major category, so fire stations can't crowd
+  // out the police (or the other way around) in any ZIP.
+  const slots: Record<string, number> = { police: 5, fire: 5, library: 3, community: 2 }
+  const majors: any[] = []
+  for (const cat of CIVIC) {
+    majors.push(...found.filter(b => b.category === cat).slice(0, slots[cat]))
+  }
+  majors.sort((a, b) => {
+    const ra = rank(a), rb = rank(b)
+    if (ra !== rb) return ra - rb
+    return a._dist - b._dist
+  })
   const others = found.filter(b => rank(b) === 3).slice(0, 25)
   const businesses = [...majors, ...others].map(({ _dist, ...rest }) => rest)
 
