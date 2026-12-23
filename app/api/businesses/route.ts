@@ -186,15 +186,15 @@ export async function GET(req: NextRequest) {
   }
   if (la == null || ln == null) return NextResponse.json({ businesses: [], center: null })
 
-  // Majors get their own search so the cap on the rest can't cut them off.
-  // Both searches use the radius the user picked.
+  // Majors get their own search so nothing can cut them off.
+  // Both searches use the radius the user picked. No caps anywhere.
   const civicQ = `[out:json][timeout:25];nwr["amenity"~"^(police|fire_station|library|community_centre)$"]["name"](around:${radiusM},${la},${ln});out center tags;`
 
   const restQ = `[out:json][timeout:25];(
     nwr["amenity"~"^(restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:${radiusM},${la},${ln});
     nwr["shop"~"^(supermarket|convenience|bakery|hairdresser|beauty)$"]["name"](around:${radiusM},${la},${ln});
     nwr["leisure"="fitness_centre"]["name"](around:${radiusM},${la},${ln});
-  );out center tags 800;`
+  );out center tags;`
 
   const found: any[] = []
   const seen = new Set<string>()
@@ -216,43 +216,16 @@ export async function GET(req: NextRequest) {
 
   addAll(await civicByName(zip, city, la, ln, radiusMi))
 
+  // Everything found, no limit: majors first, then closest first.
   found.sort((a, b) => {
     const ra = rank(a), rb = rank(b)
     if (ra !== rb) return ra - rb
     return a._dist - b._dist
   })
-
-  // Guaranteed slots per category, so no category crowds out another
-  // in any ZIP. Majors first, then the regular businesses.
-  const slots: Record<string, number> = {
-    police: 6, fire: 6, library: 4, community: 3,
-    restaurant: 8, grocery: 8, bank: 6, pharmacy: 4,
-    cafe: 4, gas: 3, salon: 3, gym: 3,
-  }
-  const majors: any[] = []
-  for (const cat of CIVIC) {
-    majors.push(...found.filter(b => b.category === cat).slice(0, slots[cat]))
-  }
-  majors.sort((a, b) => {
-    const ra = rank(a), rb = rank(b)
-    if (ra !== rb) return ra - rb
-    return a._dist - b._dist
-  })
-  const others: any[] = []
-  for (const cat of ['restaurant', 'grocery', 'bank', 'pharmacy', 'cafe', 'gas', 'salon', 'gym']) {
-    others.push(...found.filter(b => b.category === cat).slice(0, slots[cat]))
-  }
-  others.sort((a, b) => a._dist - b._dist)
-  const businesses = [...majors, ...others].map(({ _dist, ...rest }) => rest)
-
-  // Never cache an answer with no majors: that means a search failed,
-  // and the next load should get to try again.
-  const cache = majors.length > 0
-    ? 'public, s-maxage=3600, stale-while-revalidate=86400'
-    : 'no-store'
+  const businesses = found.map(({ _dist, ...rest }) => rest)
 
   return NextResponse.json(
     { businesses, center: { lat: la, lng: ln, zip, radiusMi } },
-    { headers: { 'Cache-Control': cache } }
+    { headers: { 'Cache-Control': 'no-store' } }
   )
 }
