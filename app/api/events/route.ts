@@ -1,50 +1,50 @@
 import { NextResponse } from 'next/server'
 
 export async function GET(req: Request) {
-  const { searchParams } = new URL(req.url);
+  const { searchParams } = new URL(req.url)
   const lat = searchParams.get('lat')
   const lon = searchParams.get('lon')
-  const city = searchParams.get('city') || 'Local'
-  const zip = searchParams.get('zip') || 'local'
+  const zip = searchParams.get('zip') || ''
   const events: any[] = []
 
-  // RULES: No hardcoded location - require real user coordinates
-  if (!lat || !lon) {
-    return NextResponse.json({ 
-      events: [
-        { id: '1', title: `Enable location for events near ${zip}`, type: 'Event', venue: 'Your Area', time: new Date().toISOString(), icon: '🎉' }
-      ], 
-      zip, 
-      lat: 0, 
-      lon: 0 
-    })
+  if (!lat || !lon || lat === 'null' || lon === 'null' || lat === 'undefined' || lon === 'undefined') {
+    return NextResponse.json({ events: [], zip })
   }
 
-  try {
-    const res = await fetch(`https://api.seatgeek.com/2/events?lat=${lat}&lon=${lon}&range=15mi&per_page=6&sort=score.desc`, { next: { revalidate: 1800 } })
-    if (res.ok) {
-      const json = await res.json()
-      json.events?.forEach((e: any) => {
-        events.push({
-          id: `sg-${e.id}`,
-          title: e.title,
-          type: e.type?.replace('_',' ') || 'Event',
-          venue: e.venue?.name,
-          time: e.datetime_local,
-          url: e.url,
-          icon: e.type === 'concert'? '🎤' : e.type?.includes('sport')? '⚾' : '🎉'
+  const clientId = process.env.SEATGEEK_CLIENT_ID || process.env.NEXT_PUBLIC_SEATGEEK_CLIENT_ID || ''
+
+  if (clientId) {
+    try {
+      const url = `https://api.seatgeek.com/2/events?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&range=15mi&per_page=20&sort=datetime_local.asc&client_id=${encodeURIComponent(clientId)}`
+      const res = await fetch(url, { next: { revalidate: 1800 } })
+      if (res.ok) {
+        const json = await res.json()
+        json.events?.forEach((e: any) => {
+          const dt = e.datetime_local ? new Date(e.datetime_local) : null
+          const performers = (e.performers || []).map((p: any) => p.name).filter(Boolean)
+          const genres = (e.performers || []).flatMap((p: any) => (p.genres || []).map((g: any) => g.name)).filter(Boolean)
+          const parts: string[] = []
+          if (performers.length) parts.push(performers.join(', '))
+          if (genres.length) parts.push([...new Set(genres)].join(' · '))
+          if (e.stats?.lowest_price) parts.push(`Tickets from $${e.stats.lowest_price}`)
+          if (e.stats?.listing_count) parts.push(`${e.stats.listing_count} listings`)
+          events.push({
+            id: `sg-${e.id}`,
+            title: e.title,
+            type: e.type?.replace(/_/g, ' ') || 'Event',
+            venue: e.venue?.name || '',
+            address: [e.venue?.address, e.venue?.extended_address, e.venue?.city, e.venue?.state, e.venue?.postal_code].filter(Boolean).join(', '),
+            date: dt && !isNaN(dt.getTime()) ? dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '',
+            time: dt && !isNaN(dt.getTime()) ? dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '',
+            url: e.url || '',
+            description: parts.join('\n'),
+            source: 'SeatGeek',
+            icon: e.type === 'concert' ? '🎤' : e.type?.includes('sport') ? '⚾' : e.type === 'theater' ? '🎭' : '🎉',
+          })
         })
-      })
-    }
-  } catch {}
-
-  if (events.length === 0) {
-    events.push(
-      { id: '1', title: `Live Music near ${zip}`, type: 'Concert', venue: `${city} Live`, time: new Date().toISOString(), icon: '🎸' },
-      { id: '2', title: `Local Market near ${zip}`, type: 'Market', venue: `${city} Market`, time: new Date().toISOString(), icon: '🛍' },
-      { id: '3', title: `Community Event`, type: 'Community', venue: city, time: new Date().toISOString(), icon: '🎉' },
-    )
+      }
+    } catch {}
   }
 
-  return NextResponse.json({ events: events.slice(0,5), zip, lat: parseFloat(lat), lon: parseFloat(lon) })
+  return NextResponse.json({ events: events.slice(0, 20), zip, lat: parseFloat(lat), lon: parseFloat(lon) })
 }
