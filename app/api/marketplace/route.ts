@@ -35,14 +35,56 @@ export async function GET(req: Request) {
   const city = searchParams.get('city') || 'Local'
   const lang = (searchParams.get('lang') || 'en').toLowerCase().split('-')[0]
   const t = getT(lang)
+  const place = zip && zip !== 'GLOBAL' ? `${city} ${zip}` : city
+  const search = (q: string) => `https://www.google.com/search?q=${encodeURIComponent(q)}`
+  const maps = (q: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`
 
   try {
-    // Ensure city still shows but title is translated
     const items = [
-      { id: 'garage-1', title: `${t.garage} ${city}`, source: city, sale_date: t.thisWeekend, orig: `Weekend Garage Sales in ${city}` },
-      { id: 'estate-1', title: `${t.estate} ${city} ${t.area}`, source: city, sale_date: t.thisWeek, orig: `Estate Sales in ${city} area` },
-      { id: 'thrift-1', title: `${t.thrift} ${city}`, source: city, sale_date: t.daily, orig: `Thrift Stores near ${city}` },
-      { id: 'flea-1', title: `${t.flea} ${city} ${t.region}`, source: city, sale_date: t.weekends, orig: `Flea Markets in ${city} region` },
+      {
+        id: 'garage-1',
+        title: `${t.garage} ${city}`,
+        source: city,
+        sale_date: t.thisWeekend,
+        orig: `Weekend Garage Sales in ${city}`,
+        price: 'Cash • Prices vary by seller',
+        address: place,
+        description: `Garage and yard sales happening around ${place} this weekend. Best finds are usually early Saturday morning: furniture, tools, clothes, toys, kitchen items, and electronics. Bring small bills, check items before you buy, and ask if prices are firm or if they will bundle multiple items for less.`,
+        url: search(`garage sales yard sales ${place} this weekend`),
+      },
+      {
+        id: 'estate-1',
+        title: `${t.estate} ${city} ${t.area}`,
+        source: city,
+        sale_date: t.thisWeek,
+        orig: `Estate Sales in ${city} area`,
+        price: 'Prices marked • Discounts often on last day',
+        address: place,
+        description: `Estate sales in the ${place} area this week. These are usually whole-house sales, so expect furniture, appliances, collectibles, jewelry, tools, and household goods. First day has the best selection, last day often has the biggest discounts. Many estate sales accept cards, but bring cash just in case.`,
+        url: search(`estate sales ${place} this week`),
+      },
+      {
+        id: 'thrift-1',
+        title: `${t.thrift} ${city}`,
+        source: city,
+        sale_date: t.daily,
+        orig: `Thrift Stores near ${city}`,
+        price: 'Low cost • Daily deals vary',
+        address: place,
+        description: `Thrift and secondhand stores near ${place}, open daily. Good for clothes, shoes, furniture, books, dishes, and home decor at low prices. Inventory changes every day, so weekdays after donations are sorted are often best. Check for color-tag or weekly discount days before you go.`,
+        url: maps(`thrift stores near ${place}`),
+      },
+      {
+        id: 'flea-1',
+        title: `${t.flea} ${city} ${t.region}`,
+        source: city,
+        sale_date: t.weekends,
+        orig: `Flea Markets in ${city} region`,
+        price: 'Cash preferred • Bargaining common',
+        address: place,
+        description: `Flea markets in the ${place} region, mostly on weekends. Expect many sellers in one place: antiques, collectibles, produce, clothes, tools, toys, and handmade goods. Arrive early for the best items, bring cash and a bag, and don't be afraid to politely bargain, especially when buying more than one item.`,
+        url: maps(`flea markets near ${place}`),
+      },
     ]
 
     return NextResponse.json({ items, zip, city, lang, translated: lang !== 'en' })
