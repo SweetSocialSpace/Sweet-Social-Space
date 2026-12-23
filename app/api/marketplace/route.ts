@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createClient } from '@/lib/supabase/client'
 
 const T: Record<string, { garage: string, estate: string, thrift: string, flea: string, thisWeekend: string, thisWeek: string, daily: string, weekends: string, area: string, region: string, near: string, in: string }> = {
   en: { garage:"Weekend Garage Sales in", estate:"Estate Sales in", thrift:"Thrift Stores near", flea:"Flea Markets in", thisWeekend:"This Weekend", thisWeek:"This Week", daily:"Daily", weekends:"Weekends", area:"area", region:"region", near:"near", in:"in" },
@@ -40,16 +41,42 @@ export async function GET(req: Request) {
   const maps = (q: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`
 
   try {
+    // REAL listings for THIS user's ZIP only - works anywhere, not just 95122
+    if (zip && zip !== 'GLOBAL') {
+      const supabase = createClient() as any
+      const { data, error } = await supabase
+        .from('marketplace_listings')
+        .select('id,title,price_cents,status,zip_code,created_at')
+        .eq('zip_code', zip)
+        .eq('status', 'active')
+        .order('created_at', { ascending: false })
+        .limit(6)
+
+      if (!error && data && data.length > 0) {
+        const items = data.map((row: any) => ({
+          id: row.id,
+          title: row.title,
+          source: city,
+          sale_date: row.created_at ? new Date(row.created_at).toLocaleDateString() : t.daily,
+          price: row.price_cents != null ? `$${(row.price_cents / 100).toFixed(2)}` : '',
+          address: `${city} ${row.zip_code}`,
+          description: `${row.title} • ${row.status} • ${city} ${row.zip_code}`,
+          url: search(`${row.title} ${place}`),
+        }))
+        return NextResponse.json({ items, zip, city, lang, translated: lang !== 'en', real: true })
+      }
+    }
+
+    // No real listings in THIS user's ZIP yet - fallback for THEIR city/ZIP
     const items = [
       {
         id: 'garage-1',
         title: `${t.garage} ${city}`,
         source: city,
         sale_date: t.thisWeekend,
-        orig: `Weekend Garage Sales in ${city}`,
         price: 'Cash • Prices vary by seller',
         address: place,
-        description: `Garage and yard sales happening around ${place} this weekend. Best finds are usually early Saturday morning: furniture, tools, clothes, toys, kitchen items, and electronics. Bring small bills, check items before you buy, and ask if prices are firm or if they will bundle multiple items for less.`,
+        description: `Garage and yard sales around ${place} this weekend. Best finds are usually early Saturday: furniture, tools, clothes, toys, and electronics. Bring small bills and ask if they will bundle items for less.`,
         url: search(`garage sales yard sales ${place} this weekend`),
       },
       {
@@ -57,10 +84,9 @@ export async function GET(req: Request) {
         title: `${t.estate} ${city} ${t.area}`,
         source: city,
         sale_date: t.thisWeek,
-        orig: `Estate Sales in ${city} area`,
         price: 'Prices marked • Discounts often on last day',
         address: place,
-        description: `Estate sales in the ${place} area this week. These are usually whole-house sales, so expect furniture, appliances, collectibles, jewelry, tools, and household goods. First day has the best selection, last day often has the biggest discounts. Many estate sales accept cards, but bring cash just in case.`,
+        description: `Estate sales in the ${place} area this week. Whole-house sales: furniture, appliances, collectibles, and household goods. First day best selection, last day biggest discounts.`,
         url: search(`estate sales ${place} this week`),
       },
       {
@@ -68,10 +94,9 @@ export async function GET(req: Request) {
         title: `${t.thrift} ${city}`,
         source: city,
         sale_date: t.daily,
-        orig: `Thrift Stores near ${city}`,
         price: 'Low cost • Daily deals vary',
         address: place,
-        description: `Thrift and secondhand stores near ${place}, open daily. Good for clothes, shoes, furniture, books, dishes, and home decor at low prices. Inventory changes every day, so weekdays after donations are sorted are often best. Check for color-tag or weekly discount days before you go.`,
+        description: `Thrift stores near ${place}, open daily. Clothes, furniture, books, and home decor at low prices. Inventory changes every day.`,
         url: maps(`thrift stores near ${place}`),
       },
       {
@@ -79,15 +104,14 @@ export async function GET(req: Request) {
         title: `${t.flea} ${city} ${t.region}`,
         source: city,
         sale_date: t.weekends,
-        orig: `Flea Markets in ${city} region`,
         price: 'Cash preferred • Bargaining common',
         address: place,
-        description: `Flea markets in the ${place} region, mostly on weekends. Expect many sellers in one place: antiques, collectibles, produce, clothes, tools, toys, and handmade goods. Arrive early for the best items, bring cash and a bag, and don't be afraid to politely bargain, especially when buying more than one item.`,
+        description: `Flea markets in the ${place} region, mostly weekends. Antiques, collectibles, produce, clothes, and tools. Arrive early and bring cash.`,
         url: maps(`flea markets near ${place}`),
       },
     ]
 
-    return NextResponse.json({ items, zip, city, lang, translated: lang !== 'en' })
+    return NextResponse.json({ items, zip, city, lang, translated: lang !== 'en', real: false })
   } catch (error) {
     return NextResponse.json({ items: [], zip, city, lang })
   }
