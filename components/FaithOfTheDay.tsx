@@ -92,7 +92,7 @@ function getPromptForRef(ref: string, lang: string): string {
   return (prompts[lang] && prompts[lang][ref]) || (prompts.en[ref]) || "Encourage a neighbor today."
 }
 
-type VerseData = { verse:string, ref:string, prompt:string, fromBible:boolean }
+type VerseData = { verse:string, ref:string, prompt:string, fromBible:boolean, original?:string, book?:string|null, chapter?:number|null, verseNum?:number|null, translated?:boolean, version?:string|null, source?:string, date?:string, readUrl?:string }
 
 export default function FaithOfTheDay() {
   const { zip } = useLocation()
@@ -117,11 +117,20 @@ export default function FaithOfTheDay() {
           const ref = data.reference || data.verse?.reference || data.details?.reference || "Psalm 34:18"
           if (text && !cancelled) {
             setToday({
-              verse: text,
-              ref,
-              prompt: getPromptForRef(ref, language),
-              fromBible: true
-            })
+  verse: text,
+  ref,
+  prompt: getPromptForRef(ref, language),
+  fromBible: true,
+  original: data.original_text,
+  book: data.book,
+  chapter: data.chapter,
+  verseNum: data.verse,
+  translated: data.translated,
+  version: data.version,
+  source: data.source,
+  date: data.date,
+  readUrl: data.readUrl,
+})
             setLoading(false)
             return
           }
@@ -186,9 +195,13 @@ export default function FaithOfTheDay() {
         </div>
       )}
 
-      {open === 'source' && (
-        <div className="text-white/80 text-xs mb-3 relative">
-          {today.fromBible ? d.wholeBible : d.live} • {zip}
+            {open === 'source' && (
+        <div className="text-white/80 text-xs mb-3 relative space-y-1">
+          <div>{today.fromBible ? d.wholeBible : d.live} • {zip}</div>
+          {today.source && <div>Source: {today.source}</div>}
+          {today.version && <div>Version: {today.version}</div>}
+          {today.date && <div>{today.date}</div>}
+          <div>{today.translated ? `Translated: ${language}` : language !== 'en' ? 'Shown in English — no translation match for this verse' : 'English'}</div>
         </div>
       )}
 
@@ -204,17 +217,31 @@ export default function FaithOfTheDay() {
             {today.ref}
           </button>
 
-          {open === 'verse' && (
+                    {open === 'verse' && (
             <div className="text-white/80 text-xs mt-3 relative space-y-1">
               <div>"{today.verse}"</div>
+              {today.original && today.original !== today.verse && <div className="text-white/60">EN: "{today.original}"</div>}
               <div className="text-yellow-400 font-black">{today.ref}</div>
+              {today.readUrl && (
+                <a href={today.readUrl} target="_blank" rel="noreferrer" className="inline-block bg-white/10 text-white px-3 py-1 rounded-full font-black mt-1">
+                  Read passage ↗
+                </a>
+              )}
             </div>
           )}
 
           {open === 'ref' && (
             <div className="text-white/80 text-xs mt-3 relative space-y-1">
               <div>📖 {today.ref}</div>
+              {today.book && <div>Book: {today.book}</div>}
+              {today.chapter != null && <div>Chapter: {today.chapter}</div>}
+              {today.verseNum != null && <div>Verse: {today.verseNum}</div>}
               <div>{today.fromBible ? d.wholeBible : d.live}</div>
+              {today.readUrl && (
+                <a href={today.readUrl} target="_blank" rel="noreferrer" className="inline-block bg-white/10 text-white px-3 py-1 rounded-full font-black mt-1">
+                  Read passage ↗
+                </a>
+              )}
             </div>
           )}
 
