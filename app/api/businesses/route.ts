@@ -145,9 +145,7 @@ export async function GET(req: NextRequest) {
   if (zip && zip !== 'GLOBAL') {
     const g = await geocode(zip, city)
     if (g) {
-      if (la == null || ln == null || distMi(la, ln, g.la, g.ln) > 60) {
         la = g.la; ln = g.ln
-      }
     }
   }
   if (la == null || ln == null) return NextResponse.json({ businesses: [] })
