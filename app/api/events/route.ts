@@ -25,7 +25,7 @@ export async function GET(req: Request) {
           const genres = (e.performers || []).flatMap((p: any) => (p.genres || []).map((g: any) => g.name)).filter(Boolean)
           const parts: string[] = []
           if (performers.length) parts.push(performers.join(', '))
-          if (genres.length) parts.push([...new Set(genres)].join(' · '))
+          if (genres.length) parts.push(Array.from(new Set(genres)).join(' · '))
           if (e.stats?.lowest_price) parts.push(`Tickets from $${e.stats.lowest_price}`)
           if (e.stats?.listing_count) parts.push(`${e.stats.listing_count} listings`)
           events.push({
