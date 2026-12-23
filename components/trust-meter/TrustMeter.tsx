@@ -65,6 +65,8 @@ export function TrustMeter() {
   const d = D[language] || D.en
   const zip = contextZip && contextZip!== 'GLOBAL'? contextZip : 'GLOBAL'
   const [data, setData] = useState({ verified: 2, total: 2, percent: 100 })
+  const [open, setOpen] = useState<string | null>(null)
+  const toggle = (k: string) => setOpen(open === k ? null : k)
 
   useEffect(() => {
     let cancelled = false
@@ -89,20 +91,59 @@ export function TrustMeter() {
     return () => { cancelled = true; clearInterval(id) }
   }, [zip])
 
+  const notVerified = Math.max(0, data.total - data.verified)
+
   return (
     <div className="bg-black/50 backdrop-blur-2xl rounded-2xl border border-white/10 p-3">
       <div className="flex items-center justify-between">
-        <span className="text-white font-black text-xs tracking-wider">{d.trust}</span>
-        <span className={`text-xs font-black px-2 py-0.5 rounded-full ${data.percent>=80?'bg-green-500 text-black':'bg-yellow-500 text-black'}`}>
+        <button onClick={() => toggle('trust')} className="text-white font-black text-xs tracking-wider text-left">
+          {d.trust} {open === 'trust' ? '▴' : '▾'}
+        </button>
+        <button onClick={() => toggle('percent')} className={`text-xs font-black px-2 py-0.5 rounded-full ${data.percent>=80?'bg-green-500 text-black':'bg-yellow-500 text-black'}`}>
           {d.verified.replace('{p}', String(data.percent))}
-        </span>
+        </button>
       </div>
+
       <div className="mt-2 flex items-center gap-3">
-        <div className="flex-1 h-2 bg-white/10 rounded-full overflow-hidden">
+        <button onClick={() => toggle('bar')} aria-label={d.trust} className="flex-1 h-2 bg-white/10 rounded-full overflow-hidden text-left">
           <div className="h-full bg-gradient-to-r from-blue-500 to-green-500" style={{width:`${data.percent}%`}} />
-        </div>
-        <span className="text-white/60 text-xs">{d.trusted.replace('{v}', String(data.verified)).replace('{t}', String(data.total))}</span>
+        </button>
+        <button onClick={() => toggle('count')} className="text-white/60 text-xs hover:text-white">
+          {d.trusted.replace('{v}', String(data.verified)).replace('{t}', String(data.total))}
+        </button>
       </div>
+
+      {open === 'trust' && (
+        <div className="text-white/80 text-xs mt-3 space-y-1">
+          <div>🛡 {d.trust}{zip !== 'GLOBAL' ? ` • ${zip}` : ''}</div>
+          <div>Shows how many neighbors here are verified.</div>
+          <div>{data.verified} verified out of {data.total} total.</div>
+        </div>
+      )}
+
+      {open === 'percent' && (
+        <div className="text-white/80 text-xs mt-3 space-y-1">
+          <div>✅ {d.verified.replace('{p}', String(data.percent))}</div>
+          <div>{data.verified} ÷ {data.total} = {data.percent}%</div>
+          <div>{data.percent >= 80 ? 'High trust in this area.' : 'Trust is still building in this area.'}</div>
+        </div>
+      )}
+
+      {open === 'bar' && (
+        <div className="text-white/80 text-xs mt-3 space-y-1">
+          <div>🟢 Verified: {data.verified}</div>
+          <div>⚪ Not verified yet: {notVerified}</div>
+          <div>Total: {data.total}</div>
+        </div>
+      )}
+
+      {open === 'count' && (
+        <div className="text-white/80 text-xs mt-3 space-y-1">
+          <div>👥 {d.trusted.replace('{v}', String(data.verified)).replace('{t}', String(data.total))}</div>
+          <div>{data.verified} trusted neighbors{zip !== 'GLOBAL' ? ` in ${zip}` : ''}.</div>
+          {notVerified > 0 && <div>{notVerified} still need to verify.</div>}
+        </div>
+      )}
     </div>
   )
 }
