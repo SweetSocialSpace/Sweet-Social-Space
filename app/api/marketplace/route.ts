@@ -60,7 +60,7 @@ export async function GET(req: Request) {
           sale_date: row.created_at ? new Date(row.created_at).toLocaleDateString() : t.daily,
           price: row.price_cents != null ? `$${(row.price_cents / 100).toFixed(2)}` : '',
           address: `${city} ${row.zip_code}`,
-          description: `${row.title} • ${row.status} • ${city} ${row.zip_code}`,
+          description: `Status: ${row.status}`,
           url: search(`${row.title} ${place}`),
         }))
         return NextResponse.json({ items, zip, city, lang, translated: lang !== 'en', real: true })
