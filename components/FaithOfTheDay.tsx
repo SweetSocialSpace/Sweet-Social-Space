@@ -157,45 +157,64 @@ export default function FaithOfTheDay() {
         <button onClick={() => router.push('/feed?filter=faith')} className="flex-1 bg-white text-black text-xs font-black px-3 py-2 rounded-full text-center hover:bg-yellow-400 transition">{d.see}</button>
         <button onClick={share} className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">{copied ? '✓' : d.share}</button>
       </div>
-
       {showDetail && createPortal(
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4" onClick={() => setShowDetail(false)}>
-          <div className="bg-gradient-to-br from-purple-900 via-indigo-900 to-black border border-white/15 rounded-2xl p-5 w-full max-w-md max-h- overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
-            <div className="flex items-start justify-between mb-1">
-              <div className="text-xs font-black tracking-widest text-yellow-400">{d.title}</div>
-              <button onClick={() => setShowDetail(false)} className="bg-white/10 text-white w-7 h-7 rounded-full font-black leading-none">×</button>
+        <div
+          className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          style={{ pointerEvents: 'auto' }}
+          onClick={() => setShowDetail(false)}
+        >
+          <div
+            className="bg-gradient-to-br from-purple-900 via-indigo-900 to-black border border-white/15 rounded-2xl w-full max-w-md shadow-2xl flex flex-col"
+            style={{ pointerEvents: 'auto', height: '85vh', maxHeight: '85vh' }}
+            onClick={e => e.stopPropagation()}
+          >
+            {/* Fixed header — always visible */}
+            <div className="flex items-start justify-between p-5 pb-3 shrink-0">
+              <div>
+                <div className="text-xs font-black tracking-widest text-yellow-400">{d.title}</div>
+                <div className="text-yellow-400 font-black text-sm tracking-widest mt-1">📖 {today.book} {today.chapter}</div>
+              </div>
+              <button onClick={() => setShowDetail(false)} className="bg-white/10 text-white w-8 h-8 rounded-full font-black leading-none shrink-0">×</button>
             </div>
-            <div className="text-yellow-400 font-black text-sm tracking-widest mb-3">📖 {today.ref}</div>
 
-            <div className="space-y-2">
-              {today.context && today.context.length > 0 ? today.context.map(c => (
-              <div key={c.verse} id={c.verse === today.verseNum ? 'faith-today-verse' : undefined} className={c.verse === today.verseNum
-                  ? 'bg-yellow-400/15 border border-yellow-400/40 rounded-xl p-3 text-white text-sm leading-snug'
-                  : 'px-3 py-1 text-white/70 text-sm leading-snug'}>
-                  <span className="text-yellow-400 font-black">{c.verse} </span>{c.text}
-                </div>
-              )) : (
-                <div className="bg-yellow-400/15 border border-yellow-400/40 rounded-xl p-3 text-white text-sm leading-snug">"{today.verse}"</div>
+            {/* Scrolling chapter */}
+            <div
+              className="overflow-y-auto overscroll-contain px-5 flex-1"
+              style={{ WebkitOverflowScrolling: 'touch' } as any}
+              onWheel={e => e.stopPropagation()}
+            >
+              <div className="space-y-2 pb-2">
+                {today.context && today.context.length > 0 ? today.context.map(c => (
+                  <div key={c.verse} id={c.verse === today.verseNum ? 'faith-today-verse' : undefined} className={c.verse === today.verseNum
+                    ? 'bg-yellow-400/15 border border-yellow-400/40 rounded-xl p-3 text-white text-sm leading-snug'
+                    : 'px-3 py-1 text-white/70 text-sm leading-snug'}>
+                    <span className="text-yellow-400 font-black">{c.verse} </span>{c.text}
+                  </div>
+                )) : (
+                  <div className="bg-yellow-400/15 border border-yellow-400/40 rounded-xl p-3 text-white text-sm leading-snug">"{today.verse}"</div>
+                )}
+              </div>
+
+              {today.original && today.original !== today.verse && (
+                <div className="text-white/50 text-xs mt-3 px-1">EN: "{today.original}"</div>
               )}
+
+              <div className="mt-4 bg-white/10 rounded-xl p-3 border border-white/10">
+                <div className="text-white/60 text-xs font-black tracking-widest mb-1">{d.thought}</div>
+                <div className="text-white text-sm font-bold leading-snug">{today.prompt}</div>
+              </div>
             </div>
 
-            {today.original && today.original !== today.verse && (
-              <div className="text-white/50 text-xs mt-3 px-1">EN: "{today.original}"</div>
-            )}
-
-            <div className="mt-4 bg-white/10 rounded-xl p-3 border border-white/10">
-              <div className="text-white/60 text-xs font-black tracking-widest mb-1">{d.thought}</div>
-              <div className="text-white text-sm font-bold leading-snug">{today.prompt}</div>
-            </div>
-
-            <div className="mt-4 flex gap-2">
+            {/* Fixed footer */}
+            <div className="flex gap-2 p-5 pt-3 shrink-0">
               <button onClick={() => { setShowDetail(false); router.push('/feed?filter=faith') }} className="flex-1 bg-white text-black text-xs font-black px-3 py-2 rounded-full hover:bg-yellow-400 transition">{d.see}</button>
               <button onClick={share} className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">{copied ? '✓' : d.share}</button>
             </div>
           </div>
         </div>,
-      document.body
+        document.body
       )}
+      
     </div>
   )
 }
