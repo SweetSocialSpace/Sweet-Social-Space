@@ -436,8 +436,20 @@ export async function GET(req: Request) {
     const ref: string = verse?.reference || verse?.verse?.reference || "Psalm 34:18"
 
     const transMap = DICT[lang] || DICT.en
-    const translatedText = transMap?.[rawText] || rawText
+    let translatedText = transMap?.[rawText] || rawText
+    let wasTranslated = !!transMap?.[rawText]
 
+    if (!wasTranslated && lang !== 'en') {
+      const target = lang === 'zh' ? 'zh-CN' : lang === 'tl' ? 'fil' : lang
+      const tr = await fetch(
+        `https://api.mymemory.translated.net/get?q=${encodeURIComponent(rawText.slice(0, 480))}&langpair=en|${target}`
+      ).then(r => r.json()).catch(() => null)
+      const t = tr?.responseData?.translatedText
+      if (t && t.toLowerCase() !== rawText.toLowerCase()) {
+        translatedText = t
+        wasTranslated = true
+      }
+    }
        const m = ref.match(/^(.+?)\s+(\d+):(\d+)(?:-(\d+))?/)
     const book = m?.[1] || null
     const chapter = m ? Number(m[2]) : null
@@ -451,7 +463,7 @@ export async function GET(req: Request) {
       chapter,
       verse: verseNum,
       lang,
-      translated: !!transMap?.[rawText],
+      translated: wasTranslated,
       version: verse?.version || verse?.verse?.version || null,
       source: 'OurManna',
       date: new Date().toISOString().slice(0, 10),
