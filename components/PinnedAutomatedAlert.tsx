@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useLocation } from '@/lib/location-context'
 import { useLanguage } from '@/lib/language-context'
 
@@ -66,28 +67,48 @@ export function PinnedAutomatedAlert() {
   const { language } = useLanguage()
   const d = D[language] || D.en
   const [alert, setAlert] = useState<AlertRow>(null)
+  const [allAlerts, setAllAlerts] = useState<any[]>([])
+  const [current, setCurrent] = useState<any>(null)
+  const [showDetail, setShowDetail] = useState(false)
 
   useEffect(() => {
-    if (!zip || zip=== 'GLOBAL') {
-      setAlert(null)
+    if (!showDetail) return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = prev }
+  }, [showDetail])
+
+  useEffect(() => {
+    if (!zip || zip === 'GLOBAL') {
+      setAlert(null); setAllAlerts([]); setCurrent(null)
       return
     }
     let mounted = true
     const loadRealWorld = async () => {
       try {
         const r = await fetch(`/api/weather?zip=${encodeURIComponent(zip)}`, { cache: 'no-store' })
-        if (!r.ok) { if (mounted) setAlert(null); return }
+        if (!r.ok) { if (mounted) { setAlert(null); setAllAlerts([]); setCurrent(null) } return }
         const data = await r.json()
         const nwsAlerts = data.alerts || data?.weather?.alerts || []
+        let temp = data?.temp ?? data?.main?.temp ?? data?.weather?.temp ?? null
+        if (temp && temp > 150) { try { temp = (temp - 273.15) * 9/5 + 32 } catch {} }
+        if (mounted) {
+          setAllAlerts(Array.isArray(nwsAlerts) ? nwsAlerts : [])
+          setCurrent({
+            temp: temp != null ? Math.round(temp) : null,
+            condition: data?.condition || data?.description || data?.weather?.[0]?.description || data?.weather?.condition || null,
+            feelsLike: data?.feels_like ?? data?.main?.feels_like ?? null,
+            humidity: data?.humidity ?? data?.main?.humidity ?? null,
+            wind: data?.wind_speed ?? data?.wind?.speed ?? null,
+          })
+        }
         if (nwsAlerts && nwsAlerts[0]) {
           if (mounted) setAlert({
             title: nwsAlerts[0].event || d.weatherAlert,
-            body: nwsAlerts[0].description || nwsAlerts[0].event
+            body: nwsAlerts[0].headline || nwsAlerts[0].description || nwsAlerts[0].event
           })
           return
         }
-        let temp = data?.temp?? data?.main?.temp?? null
-        if (temp && temp > 150) { try { temp = (temp - 273.15) * 9/5 + 32 } catch {} }
         if (temp && temp >= 90) {
           if (mounted) setAlert({
             title: d.heat,
@@ -97,7 +118,7 @@ export function PinnedAutomatedAlert() {
         }
         if (mounted) setAlert(null)
       } catch {
-        if (mounted) setAlert(null)
+        if (mounted) { setAlert(null); setAllAlerts([]); setCurrent(null) }
       }
     }
     loadRealWorld()
@@ -105,21 +126,116 @@ export function PinnedAutomatedAlert() {
     return () => { mounted = false; clearInterval(id) }
   }, [zip, city, d])
 
-  const displayArea = zip && zip!== 'GLOBAL'? zip : d.yourArea
-
-  if (!alert) {
-    return (
-      <div className="bg-black/50 backdrop-blur-2xl rounded-2xl border border-white/10 p-4">
-        <div className="flex items-center gap-2 text-white font-black text-sm">{d.pinned} <span className="ml-auto text- bg-green-500 text-black px-2 py-0.5 rounded-full">{d.live}</span></div>
-        <div className="text-white/80 text-sm mt-2">{d.noEmerg} {displayArea}</div>
-      </div>
-    )
+  const displayArea = zip && zip !== 'GLOBAL' ? zip : d.yourArea
+  const fmtDate = (v: any) => {
+    if (!v) return null
+    const dt = new Date(v)
+    return isNaN(dt.getTime()) ? String(v) : dt.toLocaleString()
   }
+
   return (
-    <div className="bg-black/50 backdrop-blur-2xl rounded-2xl border border-white/10 p-4">
-      <div className="flex items-center gap-2 text-white font-black text-sm">{d.pinned} <span className="ml-auto text- bg-orange-500 text-black px-2 py-0.5 rounded-full">{d.live}</span></div>
-      <div className="text-orange-300 font-bold text-sm mt-2">{alert.title}</div>
-      <div className="text-white/70 text-xs mt-1">{alert.body}</div>
-    </div>
+    <>
+      <div
+        onClick={() => setShowDetail(true)}
+        className="bg-black/50 backdrop-blur-2xl rounded-2xl border border-white/10 p-4 cursor-pointer"
+        style={{ pointerEvents: 'auto' }}
+      >
+        <div className="flex items-center gap-2 text-white font-black text-sm">
+          {d.pinned}
+          {allAlerts.length > 1 && <span className="text-orange-300 text-xs">({allAlerts.length})</span>}
+          <span className={`ml-auto text-xs ${alert ? 'bg-orange-500' : 'bg-green-500'} text-black px-2 py-0.5 rounded-full`}>{d.live}</span>
+        </div>
+        {alert ? (
+          <>
+            <div className="text-orange-300 font-bold text-sm mt-2">{alert.title}</div>
+            <div className="text-white/70 text-xs mt-1 line-clamp-2">{alert.body}</div>
+          </>
+        ) : (
+          <div className="text-white/80 text-sm mt-2">{d.noEmerg} {displayArea}</div>
+        )}
+      </div>
+
+      {showDetail && createPortal(
+        <div
+          className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          style={{ pointerEvents: 'auto' }}
+          onClick={() => setShowDetail(false)}
+        >
+          <div
+            className="bg-gradient-to-br from-orange-950 via-zinc-900 to-black border border-white/15 rounded-2xl w-full max-w-md shadow-2xl flex flex-col"
+            style={{ pointerEvents: 'auto', height: '85vh', maxHeight: '85vh' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between p-5 pb-3 shrink-0">
+              <div>
+                <div className="text-xs font-black tracking-widest text-orange-400">{d.pinned}</div>
+                <div className="text-white font-black text-sm mt-1">{city || displayArea}{zip && zip !== 'GLOBAL' ? ` · ${zip}` : ''}</div>
+              </div>
+              <button onClick={() => setShowDetail(false)} className="bg-white/10 text-white w-8 h-8 rounded-full font-black leading-none shrink-0">×</button>
+            </div>
+
+            <div
+              className="overflow-y-auto overscroll-contain px-5 flex-1"
+              style={{ WebkitOverflowScrolling: 'touch' } as any}
+              onWheel={e => e.stopPropagation()}
+            >
+              {current && (current.temp != null || current.condition) && (
+                <div className="bg-white/10 border border-white/10 rounded-xl p-3 mb-3 flex items-center gap-3">
+                  {current.temp != null && <div className="text-white font-black text-3xl">{current.temp}°F</div>}
+                  <div className="text-white/70 text-xs leading-relaxed">
+                    {current.condition && <div className="text-white font-bold capitalize">{current.condition}</div>}
+                    {current.feelsLike != null && <div>Feels like {Math.round(current.feelsLike > 150 ? (current.feelsLike - 273.15) * 9/5 + 32 : current.feelsLike)}°F</div>}
+                    {current.humidity != null && <div>Humidity {current.humidity}%</div>}
+                    {current.wind != null && <div>Wind {current.wind}</div>}
+                  </div>
+                </div>
+              )}
+
+              {allAlerts.length > 0 ? (
+                <div className="space-y-3 pb-2">
+                  {allAlerts.map((a: any, i: number) => (
+                    <div key={a.id || i} className="bg-orange-500/10 border border-orange-400/30 rounded-xl p-3">
+                      <div className="text-orange-300 font-black text-sm">{a.event || d.weatherAlert}</div>
+                      {(a.severity || a.urgency || a.certainty) && (
+                        <div className="flex flex-wrap gap-1 mt-2">
+                          {[a.severity, a.urgency, a.certainty].filter(Boolean).map((v: string) => (
+                            <span key={v} className="bg-orange-500 text-black text- font-black px-2 py-0.5 rounded-full">{v}</span>
+                          ))}
+                        </div>
+                      )}
+                      {a.headline && <div className="text-white font-bold text-sm mt-2 leading-snug">{a.headline}</div>}
+                      {a.areaDesc && <div className="text-white/60 text-xs mt-2">{a.areaDesc}</div>}
+                      {(a.effective || a.onset) && <div className="text-white/50 text-xs mt-1">Starts: {fmtDate(a.effective || a.onset)}</div>}
+                      {(a.expires || a.ends) && <div className="text-white/50 text-xs">Expires: {fmtDate(a.expires || a.ends)}</div>}
+                      {a.senderName && <div className="text-white/50 text-xs">{a.senderName}</div>}
+                      {a.description && <div className="text-white/80 text-sm mt-3 leading-relaxed whitespace-pre-wrap">{a.description}</div>}
+                      {a.instruction && (
+                        <div className="bg-white/10 border border-white/10 rounded-xl p-3 mt-3">
+                          <div className="text-white/80 text-sm leading-relaxed whitespace-pre-wrap">{a.instruction}</div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : alert ? (
+                <div className="bg-orange-500/10 border border-orange-400/30 rounded-xl p-3 pb-2">
+                  <div className="text-orange-300 font-black text-sm">{alert.title}</div>
+                  <div className="text-white/80 text-sm mt-2 leading-relaxed">{alert.body}</div>
+                </div>
+              ) : (
+                <div className="bg-green-500/10 border border-green-400/30 rounded-xl p-3">
+                  <div className="text-green-300 font-bold text-sm">{d.noEmerg} {displayArea}</div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2 p-5 pt-3 shrink-0">
+              <button onClick={() => setShowDetail(false)} className="flex-1 bg-white text-black text-xs font-black px-3 py-2 rounded-full hover:bg-orange-400 transition">OK</button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+    </>
   )
 }
