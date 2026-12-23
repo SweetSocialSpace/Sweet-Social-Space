@@ -64,6 +64,7 @@ export default function LivePulse() {
   const { language } = useLanguage()
   const d = D[language] || D.en
   const [data, setData] = useState<any>(null)
+  const [open, setOpen] = useState<string | null>(null)
 
   useEffect(() => {
     if (!zip || zip === 'GLOBAL') return
@@ -86,19 +87,63 @@ export default function LivePulse() {
   if (temp!== null && temp > 150) temp = Math.round((temp - 273.15) * 9/5 + 32)
   const online = data?.pulse?.online?? 2
   const weatherDescRaw = data?.weather?.description || data?.weather?.weather?.[0]?.main || d.clear
+  const feelsRaw = data?.weather?.feels_like ?? data?.weather?.main?.feels_like ?? null
+  const humidity = data?.weather?.humidity ?? data?.weather?.main?.humidity ?? null
+  const wind = data?.weather?.wind_speed ?? data?.weather?.wind?.speed ?? null
+  const toggle = (k: string) => setOpen(open === k ? null : k)
 
   return (
     <div className="bg-black/40 rounded-xl p-3 border border-white/10">
-      <div className="flex justify-between items-center">
+      <button onClick={() => toggle('city')} className="w-full flex justify-between items-center text-left">
         <span className="text-purple-300 font-black text-sm tracking-widest">{displayCity}</span>
-        <span className="text- bg-white/10 text-white/60 px-2 py-0.5 rounded-full font-black">{d.live}</span>
+        <span className="text- bg-white/10 text-white/60 px-2 py-0.5 rounded-full font-black">{d.live} {open === 'city' ? '▴' : '▾'}</span>
+      </button>
+
+      {open === 'city' && (
+        <div className="text-white/70 text-xs mt-2 space-y-1">
+          <div>📍 {displayCity}{zip ? ` • ${zip}` : ''}</div>
+          <div>👥 {online} {d.online} near you</div>
+          <div>{data?.emergency?.alert ? `⚠ ${data.emergency.alert}` : d.noEmerg}</div>
+        </div>
+      )}
+
+      <div className="text-white text-sm mt-1 flex flex-wrap gap-1">
+        <button onClick={() => toggle('weather')} className="hover:text-purple-300">
+          {temp!== null? `${Math.round(temp)}° ${weatherDescRaw}` : d.loading}
+        </button>
+        <span>•</span>
+        <button onClick={() => toggle('online')} className="hover:text-purple-300">
+          {online} {d.online}
+        </button>
       </div>
-      <div className="text-white text-sm mt-1">
-        {temp!== null? `${Math.round(temp)}° ${weatherDescRaw}` : d.loading} • {online} {d.online}
-      </div>
-      <div className="text-white/60 text-xs mt-1">
-        {data?.emergency?.alert? `⚠ ${data.emergency.alert}` : d.noEmerg}
-      </div>
+
+      {open === 'weather' && (
+        <div className="text-white/70 text-xs mt-2 space-y-1">
+          <div>🌡 {temp !== null ? `${Math.round(temp)}°` : d.loading} • {weatherDescRaw}</div>
+          {feelsRaw !== null && <div>Feels like: {Math.round(feelsRaw > 150 ? (feelsRaw - 273.15) * 9/5 + 32 : feelsRaw)}°</div>}
+          {humidity !== null && <div>💧 Humidity: {humidity}%</div>}
+          {wind !== null && <div>💨 Wind: {wind} mph</div>}
+        </div>
+      )}
+
+      {open === 'online' && (
+        <div className="text-white/70 text-xs mt-2 space-y-1">
+          <div>🟢 {online} {d.online} in {displayCity}{zip ? ` (${zip})` : ''}</div>
+          <div>Tap Go Live or post below to reach them.</div>
+        </div>
+      )}
+
+      <button onClick={() => toggle('emergency')} className="block text-left text-white/60 text-xs mt-1 hover:text-white">
+        {data?.emergency?.alert? `⚠ ${data.emergency.alert}` : d.noEmerg} {open === 'emergency' ? '▴' : '▾'}
+      </button>
+
+      {open === 'emergency' && (
+        <div className="text-white/70 text-xs mt-2">
+          {data?.emergency?.alert
+            ? data.emergency.details || data.emergency.description || data.emergency.alert
+            : `No active emergency alerts for ${displayCity}${zip ? ` ${zip}` : ''} right now.`}
+        </div>
+      )}
     </div>
   )
 }
