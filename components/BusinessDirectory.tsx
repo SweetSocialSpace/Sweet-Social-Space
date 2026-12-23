@@ -131,170 +131,221 @@ function tCat(raw: string | null, lang: string): string {
 
 type Biz = { id: string; name: string; category: string | null; latitude?: number | null; longitude?: number | null; address?: string | null; phone?: string | null; website?: string | null; hours?: string | null; description?: string | null; verified?: boolean | null }
 
+const OSM_CATS: Record<string, string> = {
+  police: 'police', fire_station: 'fire', library: 'library', community_centre: 'community',
+  restaurant: 'restaurant', cafe: 'cafe', fast_food: 'restaurant', pharmacy: 'pharmacy',
+  bank: 'bank', fuel: 'gas', marketplace: 'grocery',
+}
+
 export function BusinessDirectory(){
-  const { zip, city } = useLocation()
+  const { zip, city, lat, lng } = useLocation() as any
   const { language } = useLanguage()
   const d = D[language] || D.en
   const { filter } = useLocationScope()
   const [biz, setBiz] = useState<Biz[]>([])
-  const [liveBiz, setLiveBiz] = useState<Biz[]>([])
   const [loading, setLoading] = useState(false)
-  const [open, setOpen] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [showDetail, setShowDetail] = useState(false)
   const [catFilter, setCatFilter] = useState<string | null>(null)
-  const toggle = (k: string) => setOpen(open === k ? null : k)
+
+  useEffect(()=>{
+    if(!showDetail) return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const t = setTimeout(()=>{
+      if(selectedId) document.getElementById(`biz-${selectedId}`)?.scrollIntoView({ block:'center' })
+    }, 50)
+    return ()=>{ document.body.style.overflow = prev; clearTimeout(t) }
+  },[showDetail, selectedId])
 
   useEffect(()=>{
     if (!zip) return
     let mounted = true
-    const CACHE_KEY = `biz_${zip}_v1`
-    const CACHE_TIME_KEY = `biz_${zip}_v1_time`
 
-    const fetchLiveBusinesses = async () => {
-      if (!mounted) return
-      setLoading(true)
+    const fetchOsm = async (la: number, ln: number): Promise<Biz[]> => {
+      const q = `[out:json][timeout:25];(node["amenity"~"^(police|fire_station|library|community_centre|restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:8000,${la},${ln});way["amenity"~"^(police|fire_station|library|community_centre|restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:8000,${la},${ln});node["shop"~"^(supermarket|convenience|bakery|hairdresser|beauty)$"]["name"](around:8000,${la},${ln});node["leisure"="fitness_centre"]["name"](around:8000,${la},${ln}););out center 60;`
       try {
-        const cached = localStorage.getItem(CACHE_KEY)
-        const cachedTime = localStorage.getItem(CACHE_TIME_KEY)
-        if (cached && cachedTime && Date.now() - parseInt(cachedTime) < 15*60*1000) {
-          if(mounted){ setLiveBiz(JSON.parse(cached)); setLoading(false) }
-          return
+        const res = await fetch('https://overpass-api.de/api/interpreter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'data=' + encodeURIComponent(q),
+        })
+        if (!res.ok) return []
+        const json = await res.json()
+        const seen = new Set<string>()
+        const out: Biz[] = []
+        for (const el of json.elements || []) {
+          const t = el.tags || {}
+          if (!t.name) continue
+          const key = t.name.toLowerCase()
+          if (seen.has(key)) continue
+          seen.add(key)
+          const cat = OSM_CATS[t.amenity] || (t.shop === 'hairdresser' || t.shop === 'beauty' ? 'salon' : t.shop ? 'grocery' : t.leisure === 'fitness_centre' ? 'gym' : t.amenity || t.shop || '')
+          const address = [
+            [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' '),
+            t['addr:city'], t['addr:state'], t['addr:postcode'],
+          ].filter(Boolean).join(', ')
+          out.push({
+            id: `osm-${el.type}-${el.id}`,
+            name: t.name,
+            category: cat,
+            latitude: el.lat ?? el.center?.lat ?? null,
+            longitude: el.lon ?? el.center?.lon ?? null,
+            address: address || null,
+            phone: t.phone || t['contact:phone'] || null,
+            website: t.website || t['contact:website'] || null,
+            hours: t.opening_hours || null,
+            description: t.description || null,
+          })
+          if (out.length >= 40) break
         }
-        const displayCity = city || zip
-        const fallback: Biz[] = [
-          { id: 'fb-1', name: d.police.replace('{city}', displayCity), category: d.catPolice },
-          { id: 'fb-2', name: d.fire.replace('{city}', displayCity), category: d.catFire },
-          { id: 'fb-3', name: d.library.replace('{city}', displayCity), category: d.catLib },
-          { id: 'fb-4', name: d.community.replace('{city}', displayCity), category: d.catComm },
-        ]
-        if(mounted){
-          setLiveBiz(fallback)
-          localStorage.setItem(CACHE_KEY, JSON.stringify(fallback))
-          localStorage.setItem(CACHE_TIME_KEY, String(Date.now()))
-        }
-      } catch {
-        const cached = localStorage.getItem(CACHE_KEY)
-        if (cached && mounted) setLiveBiz(JSON.parse(cached))
-      } finally { if(mounted) setLoading(false) }
+        return out
+      } catch { return [] }
     }
 
     const load = async () => {
+      if (!mounted) return
+      setLoading(true)
+      const la = filter.lat ?? lat
+      const ln = filter.lng ?? lng
       try {
         const supabase = createClient() as any
         let data: any[] = []
-        if (filter.lat!= null && filter.lng!= null) {
+        if (la != null && ln != null) {
           const radiusMiles = { '5mi': 5, '10mi': 10, '15mi': 15, '20mi': 20 }[filter.scope] || 10
-          const bbox = bboxForRadius(filter.lat, filter.lng, radiusMiles)
-          const { data: bizData } = await supabase.from('businesses').select('id,name,category,latitude,longitude').gte('latitude', bbox.minLat).lte('latitude', bbox.maxLat).gte('longitude', bbox.minLng).lte('longitude', bbox.maxLng).order('verified',{ascending:false}).limit(10)
+          const bbox = bboxForRadius(la, ln, radiusMiles)
+          const { data: bizData } = await supabase.from('businesses').select('*').gte('latitude', bbox.minLat).lte('latitude', bbox.maxLat).gte('longitude', bbox.minLng).lte('longitude', bbox.maxLng).order('verified',{ascending:false}).limit(40)
           if (bizData) data = applyScope(bizData, filter)
         } else {
-          const { data: bizData } = await supabase.from('businesses').select('id,name,category').eq('zip_code', zip).order('verified',{ascending:false}).limit(4)
+          const { data: bizData } = await supabase.from('businesses').select('*').eq('zip_code', zip).order('verified',{ascending:false}).limit(40)
           data = bizData || []
         }
-        if(mounted && data.length > 0){ setBiz(data) } else { fetchLiveBusinesses() }
-      } catch { if(mounted) fetchLiveBusinesses() }
+        if (mounted && data.length > 0) { setBiz(data); setLoading(false); return }
+      } catch {}
+      if (la != null && ln != null) {
+        const osm = await fetchOsm(Number(la), Number(ln))
+        if (mounted) setBiz(osm)
+      } else if (mounted) {
+        setBiz([])
+      }
+      if (mounted) setLoading(false)
     }
+
     load()
     const id = setInterval(()=>{ if(mounted) { try { load() } catch {} } }, 20*60*1000)
     return ()=>{ mounted = false; try { clearInterval(id) } catch {} }
-  },[zip, city, filter, d])
+  },[zip, city, lat, lng, filter])
 
-  const display = biz.length > 0? biz : liveBiz
-  const shown = catFilter ? display.filter(b => (tCat(b.category, language) || b.category || '') === catFilter) : display
-  const displayArea = zip === 'GLOBAL' ||!zip? (city || 'your area') : zip
+  const displayArea = zip === 'GLOBAL' || !zip ? (city || 'your area') : zip
+  const cats = Array.from(new Set(biz.map(b => tCat(b.category, language) || b.category || '').filter(Boolean)))
+  const shown = catFilter ? biz.filter(b => (tCat(b.category, language) || b.category || '') === catFilter) : biz
+  const selected = biz.find(b => b.id === selectedId) || null
+  const open = (id: string | null) => { setSelectedId(id); setShowDetail(true) }
+  const mapsUrl = (b: Biz) => b.latitude != null && b.longitude != null
+    ? `https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}`
+    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.name + ' ' + (b.address || city || displayArea))}`
 
   if (!zip) return (
     <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
-      <button onClick={() => toggle('loading')} className="font-bold text-left">{d.title} {open === 'loading' ? '▴' : '▾'}</button>
+      <p className="font-bold">{d.title}</p>
       <p className="text-xs text-white/50">{d.loadingArea.replace('{area}', displayArea)}</p>
-      {open === 'loading' && <p className="text-xs text-white/70 mt-2">Waiting for your ZIP / city so local businesses can load.</p>}
     </div>
   )
 
   return (
-    <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
-      <button onClick={() => toggle('title')} className="font-bold text-left">
-        {d.title} {open === 'title' ? '▴' : '▾'}
-      </button>
+    <>
+      <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white" style={{ pointerEvents:'auto' }}>
+        <p className="font-bold cursor-pointer" onClick={()=>open(biz[0]?.id || null)}>{d.title}{biz.length>0 ? ` (${biz.length})` : ''}</p>
+        <p className="text-xs text-white/50 mt-1 cursor-pointer" onClick={()=>open(biz[0]?.id || null)}>
+          {d.near.replace('{area}', displayArea)}{city && zip !== 'GLOBAL' ? ` • ${city}` : ''}
+        </p>
 
-      <button onClick={() => toggle('near')} className="block text-left text-xs text-white/50 mt-1 hover:text-white">
-        {d.near.replace('{area}', displayArea)}{city && zip !== 'GLOBAL' ? ` • ${city}` : ''}
-      </button>
-
-      {open === 'title' && (
-        <div className="text-xs text-white/80 mt-3 space-y-1">
-          <div>🏪 {display.length} {d.title} • {d.near.replace('{area}', displayArea)}</div>
-          <div>Tap a business for more info. Tap its category to filter.</div>
-          {catFilter && (
-            <button onClick={() => setCatFilter(null)} className="bg-white/10 text-white px-3 py-1 rounded-full font-black">
-              {catFilter} ✕
-            </button>
-          )}
-        </div>
-      )}
-
-      {open === 'near' && (
-        <div className="text-xs text-white/80 mt-3 space-y-1">
-          <div>📍 {d.near.replace('{area}', displayArea)}{city ? ` • ${city}` : ''}</div>
-          <div>{filter.scope || ''}</div>
-        </div>
-      )}
-
-      {loading? <p className="text-sm mt-3 text-white/60">{d.loading}</p> :
-      shown.length===0? (
-        <button onClick={() => setCatFilter(null)} className="block text-left text-sm mt-3 text-white/60 hover:text-white">
-          {d.noBiz}{catFilter ? ` • ${catFilter} ✕` : ''}
-        </button>
-      ) :
-      (<div className="mt-3 space-y-2">{shown.map(b=>{
-        const cat = tCat(b.category, language) || b.category || ''
-        const mapsUrl = b.latitude != null && b.longitude != null
-          ? `https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}`
-          : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.name + ' ' + (city || displayArea))}`
-
-        return (
-        <div key={b.id} className="bg-white/5 hover:bg-white/10 rounded-xl p-2.5 text-xs transition">
-          <div className="flex justify-between gap-2">
-            <button onClick={() => toggle(b.id)} className="truncate text-left font-bold text-white/90">
-              {b.name} {open === b.id ? '▴' : '▾'}
-            </button>
-            {cat && (
-              <button
-                onClick={() => setCatFilter(catFilter === cat ? null : cat)}
-                className={catFilter === cat ? "text-black bg-white px-2 py-0.5 rounded-full font-black shrink-0" : "text-white/40 hover:text-white shrink-0"}
-              >
-                {cat}
-              </button>
-            )}
+        {loading ? <p className="text-sm mt-3 text-white/60">{d.loading}</p>
+        : biz.length===0 ? <p className="text-sm mt-3 text-white/60">{d.noBiz}</p>
+        : (
+          <div className="mt-3 space-y-2">
+            {biz.slice(0,5).map(b=>{
+              const cat = tCat(b.category, language) || b.category || ''
+              return (
+                <div key={b.id} onClick={()=>open(b.id)} className="bg-white/5 hover:bg-white/10 rounded-xl p-2.5 text-xs transition cursor-pointer">
+                  <div className="flex justify-between gap-2">
+                    <span className="truncate font-bold text-white/90">{b.name}{b.verified ? ' ✓' : ''}</span>
+                    {cat && <span className="text-white/40 shrink-0">{cat}</span>}
+                  </div>
+                  {b.address && <p className="text-white/40 mt-1 truncate">📍 {b.address}</p>}
+                </div>
+              )
+            })}
           </div>
+        )}
+      </div>
 
-          {open === b.id && (
-            <div className="text-xs text-white/80 mt-3 space-y-1">
-              <div className="font-bold text-white">{b.name}{b.verified ? ' ✓' : ''}</div>
-              {cat && <div>🏷️ {cat}</div>}
-              <div>📍 {d.near.replace('{area}', displayArea)}{city ? ` • ${city}` : ''}</div>
-              {b.address && <div>{b.address}</div>}
-              {b.hours && <div>🕒 {b.hours}</div>}
-              {b.description && <div>{b.description}</div>}
-              <div className="flex flex-wrap gap-2 pt-1">
-                <a href={mapsUrl} target="_blank" rel="noreferrer" className="bg-white/10 text-white px-3 py-1 rounded-full font-black">
-                  Directions ↗
-                </a>
-                {b.phone && (
-                  <a href={`tel:${b.phone}`} className="bg-white/10 text-white px-3 py-1 rounded-full font-black">
-                    Call {b.phone}
-                  </a>
-                )}
-                {b.website && (
-                  <a href={b.website} target="_blank" rel="noreferrer" className="bg-white/10 text-white px-3 py-1 rounded-full font-black">
-                    Website ↗
-                  </a>
-                )}
+      {showDetail && createPortal(
+        <div className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" style={{ pointerEvents:'auto' }} onClick={()=>setShowDetail(false)}>
+          <div className="bg-gradient-to-br from-emerald-950 via-zinc-900 to-black border border-white/15 rounded-2xl w-full max-w-md shadow-2xl flex flex-col" style={{ pointerEvents:'auto', height:'85vh', maxHeight:'85vh' }} onClick={e=>e.stopPropagation()}>
+            <div className="p-5 pb-3 shrink-0">
+              <div className="flex items-start justify-between">
+                <div>
+                  <div className="text-xs font-black tracking-widest text-emerald-400">🏪 {d.title}</div>
+                  <div className="text-white font-black text-sm mt-1">{d.near.replace('{area}', displayArea)}{city ? ` • ${city}` : ''}{biz.length>0 ? ` · ${biz.length}` : ''}</div>
+                </div>
+                <button onClick={()=>setShowDetail(false)} className="bg-white/10 text-white w-8 h-8 rounded-full font-black leading-none shrink-0">×</button>
               </div>
+              {cats.length > 1 && (
+                <div className="flex flex-wrap gap-1.5 mt-3">
+                  <button onClick={()=>setCatFilter(null)} className={!catFilter ? 'bg-white text-black text-xs font-black px-2.5 py-1 rounded-full' : 'bg-white/10 text-white text-xs font-black px-2.5 py-1 rounded-full'}>All</button>
+                  {cats.map(c=>(
+                    <button key={c} onClick={()=>setCatFilter(catFilter === c ? null : c)} className={catFilter === c ? 'bg-white text-black text-xs font-black px-2.5 py-1 rounded-full' : 'bg-white/10 text-white text-xs font-black px-2.5 py-1 rounded-full'}>{c}</button>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      )})}</div>)}
-    </div>
+
+            <div className="overflow-y-auto overscroll-contain px-5 flex-1" style={{ WebkitOverflowScrolling:'touch' } as any} onWheel={e=>e.stopPropagation()}>
+              {shown.length===0 ? (
+                <div className="bg-white/5 border border-white/10 rounded-xl p-3 text-white/70 text-sm">{d.noBiz}</div>
+              ) : (
+                <div className="space-y-3 pb-2">
+                  {shown.map(b=>{
+                    const cat = tCat(b.category, language) || b.category || ''
+                    const isSel = b.id === selectedId
+                    return (
+                      <div key={b.id} id={`biz-${b.id}`} onClick={()=>setSelectedId(b.id)}
+                        className={isSel ? 'bg-emerald-500/15 border border-emerald-400/50 rounded-xl p-3 cursor-pointer' : 'bg-white/5 border border-white/10 rounded-xl p-3 cursor-pointer'}>
+                        <div className="flex justify-between gap-2">
+                          <div className="text-white font-black text-sm leading-snug">{b.name}{b.verified ? ' ✓' : ''}</div>
+                          {cat && <div className="text-emerald-300 text-xs font-bold shrink-0">{cat}</div>}
+                        </div>
+                        {b.address && <div className="text-white/70 text-xs mt-2">📍 {b.address}</div>}
+                        {b.hours && <div className="text-white/60 text-xs mt-1">🕒 {b.hours}</div>}
+                        {b.phone && <div className="text-white/60 text-xs mt-1">📞 {b.phone}</div>}
+                        {b.description && <div className="text-white/80 text-sm mt-2 leading-relaxed">{b.description}</div>}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2 p-5 pt-3 shrink-0">
+              {selected && (
+                <a href={mapsUrl(selected)} target="_blank" rel="noreferrer" className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">🧭</a>
+              )}
+              {selected?.phone ? (
+                <a href={`tel:${selected.phone}`} className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">📞 {selected.phone}</a>
+              ) : selected && (
+                <a href={`https://www.google.com/search?q=${encodeURIComponent(selected.name + ' ' + (selected.address || city || displayArea) + ' phone number')}`} target="_blank" rel="noreferrer" className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">📞 Find phone ↗</a>
+              )}
+              {selected?.website && (
+                <a href={selected.website} target="_blank" rel="noreferrer" className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">↗</a>
+              )}
+              <button onClick={()=>setShowDetail(false)} className="flex-1 bg-white text-black text-xs font-black px-3 py-2 rounded-full hover:bg-emerald-400 transition">OK</button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+    </>
   )
 }
 export default BusinessDirectory
