@@ -142,6 +142,9 @@ export function BusinessDirectory(){
   const { language } = useLanguage()
   const d = D[language] || D.en
   const { filter } = useLocationScope()
+  const scope = filter?.scope
+  const flat = filter?.lat
+  const flng = filter?.lng
   const [biz, setBiz] = useState<Biz[]>([])
   const [loading, setLoading] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -163,78 +166,112 @@ export function BusinessDirectory(){
     let mounted = true
 
     const fetchOsm = async (la: number, ln: number): Promise<Biz[]> => {
-      const q = `[out:json][timeout:25];(node["amenity"~"^(police|fire_station|library|community_centre|restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:8000,${la},${ln});way["amenity"~"^(police|fire_station|library|community_centre|restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:8000,${la},${ln});node["shop"~"^(supermarket|convenience|bakery|hairdresser|beauty)$"]["name"](around:8000,${la},${ln});node["leisure"="fitness_centre"]["name"](around:8000,${la},${ln}););out center 60;`
-      try {
-        const res = await fetch('https://overpass-api.de/api/interpreter', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: 'data=' + encodeURIComponent(q),
-        })
-        if (!res.ok) return []
-        const json = await res.json()
-        const seen = new Set<string>()
-        const out: Biz[] = []
-        for (const el of json.elements || []) {
-          const t = el.tags || {}
-          if (!t.name) continue
-          const key = t.name.toLowerCase()
-          if (seen.has(key)) continue
-          seen.add(key)
-          const cat = OSM_CATS[t.amenity] || (t.shop === 'hairdresser' || t.shop === 'beauty' ? 'salon' : t.shop ? 'grocery' : t.leisure === 'fitness_centre' ? 'gym' : t.amenity || t.shop || '')
-          const address = [
-            [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' '),
-            t['addr:city'], t['addr:state'], t['addr:postcode'],
-          ].filter(Boolean).join(', ')
-          out.push({
-            id: `osm-${el.type}-${el.id}`,
-            name: t.name,
-            category: cat,
-            latitude: el.lat ?? el.center?.lat ?? null,
-            longitude: el.lon ?? el.center?.lon ?? null,
-            address: address || null,
-            phone: t.phone || t['contact:phone'] || null,
-            website: t.website || t['contact:website'] || null,
-            hours: t.opening_hours || null,
-            description: t.description || null,
+      const q = `[out:json][timeout:20];(node["amenity"~"^(police|fire_station|library|community_centre|restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:8000,${la},${ln});way["amenity"~"^(police|fire_station|library|community_centre|restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:8000,${la},${ln});node["shop"~"^(supermarket|convenience|bakery|hairdresser|beauty)$"]["name"](around:8000,${la},${ln});node["leisure"="fitness_centre"]["name"](around:8000,${la},${ln}););out center 60;`
+      const servers = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']
+      for (const server of servers) {
+        try {
+          const ctrl = new AbortController()
+          const timer = setTimeout(()=>ctrl.abort(), 12000)
+          const res = await fetch(server, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'data=' + encodeURIComponent(q),
+            signal: ctrl.signal,
           })
-          if (out.length >= 40) break
+          clearTimeout(timer)
+          if (!res.ok) continue
+          const json = await res.json()
+          const seen = new Set<string>()
+          const out: Biz[] = []
+          for (const el of json.elements || []) {
+            const t = el.tags || {}
+            if (!t.name) continue
+            const key = t.name.toLowerCase()
+            if (seen.has(key)) continue
+            seen.add(key)
+            const cat = OSM_CATS[t.amenity] || (t.shop === 'hairdresser' || t.shop === 'beauty' ? 'salon' : t.shop ? 'grocery' : t.leisure === 'fitness_centre' ? 'gym' : t.amenity || t.shop || '')
+            const address = [
+              [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' '),
+              t['addr:city'], t['addr:state'], t['addr:postcode'],
+            ].filter(Boolean).join(', ')
+            out.push({
+              id: `osm-${el.type}-${el.id}`,
+              name: t.name,
+              category: cat,
+              latitude: el.lat ?? el.center?.lat ?? null,
+              longitude: el.lon ?? el.center?.lon ?? null,
+              address: address || null,
+              phone: t.phone || t['contact:phone'] || null,
+              website: t.website || t['contact:website'] || null,
+              hours: t.opening_hours || null,
+              description: t.description || null,
+            })
+            if (out.length >= 40) break
+          }
+          if (out.length > 0) return out
+        } catch {}
+      }
+      return []
+    }
+
+    const geocodeZip = async (): Promise<{ la: number; ln: number } | null> => {
+      try {
+        const res = await fetch(`https://api.zippopotam.us/us/${encodeURIComponent(zip)}`)
+        if (res.ok) {
+          const j = await res.json()
+          const p = j.places?.[0]
+          if (p) return { la: Number(p.latitude), ln: Number(p.longitude) }
         }
-        return out
-      } catch { return [] }
+      } catch {}
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(zip + ' ' + (city || ''))}`)
+        if (res.ok) {
+          const j = await res.json()
+          if (j[0]) return { la: Number(j[0].lat), ln: Number(j[0].lon) }
+        }
+      } catch {}
+      return null
     }
 
     const load = async () => {
       if (!mounted) return
       setLoading(true)
-      const la = filter.lat ?? lat
-      const ln = filter.lng ?? lng
       try {
-        const supabase = createClient() as any
-        let data: any[] = []
-        if (la != null && ln != null) {
-          const radiusMiles = { '5mi': 5, '10mi': 10, '15mi': 15, '20mi': 20 }[filter.scope] || 10
-          const bbox = bboxForRadius(la, ln, radiusMiles)
-          const { data: bizData } = await supabase.from('businesses').select('*').gte('latitude', bbox.minLat).lte('latitude', bbox.maxLat).gte('longitude', bbox.minLng).lte('longitude', bbox.maxLng).order('verified',{ascending:false}).limit(40)
-          if (bizData) data = applyScope(bizData, filter)
-        } else {
-          const { data: bizData } = await supabase.from('businesses').select('*').eq('zip_code', zip).order('verified',{ascending:false}).limit(40)
-          data = bizData || []
+        let la = flat ?? lat
+        let ln = flng ?? lng
+        if (la == null || ln == null) {
+          const g = await geocodeZip()
+          if (g) { la = g.la; ln = g.ln }
         }
-        if (mounted && data.length > 0) { setBiz(data); setLoading(false); return }
-      } catch {}
-      if (la != null && ln != null) {
-        const osm = await fetchOsm(Number(la), Number(ln))
-        if (mounted) setBiz(osm)
-      } else if (mounted) {
-        setBiz([])
+        try {
+          const supabase = createClient() as any
+          let data: any[] = []
+          if (la != null && ln != null) {
+            const radiusMiles = { '5mi': 5, '10mi': 10, '15mi': 15, '20mi': 20 }[scope] || 10
+            const bbox = bboxForRadius(Number(la), Number(ln), radiusMiles)
+            const { data: bizData } = await supabase.from('businesses').select('*').gte('latitude', bbox.minLat).lte('latitude', bbox.maxLat).gte('longitude', bbox.minLng).lte('longitude', bbox.maxLng).order('verified',{ascending:false}).limit(40)
+            if (bizData) data = applyScope(bizData, { ...filter, lat: Number(la), lng: Number(ln) })
+          } else {
+            const { data: bizData } = await supabase.from('businesses').select('*').eq('zip_code', zip).order('verified',{ascending:false}).limit(40)
+            data = bizData || []
+          }
+          if (mounted && data.length > 0) { setBiz(data); return }
+        } catch {}
+        if (la != null && ln != null) {
+          const osm = await fetchOsm(Number(la), Number(ln))
+          if (mounted) setBiz(osm)
+        } else if (mounted) {
+          setBiz([])
+        }
+      } finally {
+        if (mounted) setLoading(false)
       }
-      if (mounted) setLoading(false)
     }
 
     load()
     const id = setInterval(()=>{ if(mounted) { try { load() } catch {} } }, 20*60*1000)
     return ()=>{ mounted = false; try { clearInterval(id) } catch {} }
-  },[zip, city, lat, lng, filter])
+  },[zip, city, lat, lng, scope, flat, flng])
 
   const displayArea = zip === 'GLOBAL' || !zip ? (city || 'your area') : zip
   const cats = Array.from(new Set(biz.map(b => tCat(b.category, language) || b.category || '').filter(Boolean)))
