@@ -78,6 +78,14 @@ export default function FaithOfTheDay() {
   const [copied, setCopied] = useState(false)
   const [showDetail, setShowDetail] = useState(false)
 
+    useEffect(() => {
+    if (showDetail) {
+      setTimeout(() => {
+        document.getElementById('faith-today-verse')?.scrollIntoView({ block: 'center' })
+      }, 50)
+    }
+  }, [showDetail])
+
   useEffect(() => {
     let cancelled = false
     const load = async () => {
@@ -161,7 +169,7 @@ export default function FaithOfTheDay() {
 
             <div className="space-y-2">
               {today.context && today.context.length > 0 ? today.context.map(c => (
-                <div key={c.verse} className={c.verse === today.verseNum
+              <div key={c.verse} id={c.verse === today.verseNum ? 'faith-today-verse' : undefined} className={c.verse === today.verseNum
                   ? 'bg-yellow-400/15 border border-yellow-400/40 rounded-xl p-3 text-white text-sm leading-snug'
                   : 'px-3 py-1 text-white/70 text-sm leading-snug'}>
                   <span className="text-yellow-400 font-black">{c.verse} </span>{c.text}
