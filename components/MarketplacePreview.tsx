@@ -75,7 +75,7 @@ function tItem(text: string, lang: string): string {
   return out
 }
 
-type Item = { id: string; title: string; source?: string; sale_date?: string }
+type Item = { id: string; title: string; source?: string; sale_date?: string; price?: string; description?: string; address?: string; url?: string; image?: string }
 
 export function MarketplacePreview(){
   const { zip, city } = useLocation()
@@ -83,48 +83,113 @@ export function MarketplacePreview(){
   const d = D[language] || D.en
   const [items, setItems] = useState<Item[]>([])
   const [loading, setLoading] = useState(true)
+  const [open, setOpen] = useState<string | null>(null)
+  const [sourceFilter, setSourceFilter] = useState<string | null>(null)
+  const toggle = (k: string) => setOpen(open === k ? null : k)
+
+  const load = async()=>{
+    if (!zip) return
+    try {
+      setLoading(true)
+      const res = await fetch(`/api/marketplace?zip=${encodeURIComponent(zip)}&city=${encodeURIComponent(city || '')}&lang=${language}`)
+      if (res.ok) {
+        const data = await res.json()
+        setItems((data.items || []).slice(0,6)); setLoading(false)
+      } else throw new Error("fail")
+    } catch {
+      setItems([{ id: 'fallback-1', title: `${d.dealsIn} ${city || zip}`, source: d.local, sale_date: d.available }])
+      setLoading(false)
+    }
+  }
 
   useEffect(()=>{
     if (!zip) return
-    let mounted = true
-    const load = async()=>{
-      try {
-        setLoading(true)
-        // Pass lang to API so server returns translated if it supports it
-        const res = await fetch(`/api/marketplace?zip=${encodeURIComponent(zip)}&city=${encodeURIComponent(city || '')}&lang=${language}`)
-        if (res.ok) {
-          const data = await res.json()
-          if(mounted) { setItems((data.items || []).slice(0,6)); setLoading(false) }
-        } else throw new Error("fail")
-      } catch {
-        if(mounted) {
-          setItems([{ id: 'fallback-1', title: `${d.dealsIn} ${city || zip}`, source: d.local, sale_date: d.available }])
-          setLoading(false)
-        }
-      }
-    }
     load()
     const id = setInterval(load, 10*60*1000)
-    return ()=>{ mounted=false; try{ clearInterval(id) }catch{} }
+    return ()=>{ try{ clearInterval(id) }catch{} }
   },[zip, city, language, d.dealsIn, d.local, d.available])
 
-  if (!zip) return (<div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white"><p className="font-bold">{d.marketplace} • {d.loading}</p></div>)
+  const shown = sourceFilter ? items.filter(i => tItem(i.source || '', language) === sourceFilter) : items
+
+  if (!zip) return (
+    <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
+      <button onClick={() => toggle('loading')} className="font-bold text-left">{d.marketplace} • {d.loading} {open === 'loading' ? '▴' : '▾'}</button>
+      {open === 'loading' && <p className="text-xs text-white/70 mt-2">{d.scanningData}</p>}
+    </div>
+  )
 
   return (
     <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
-      <p className="font-bold">{d.marketplace} • {d.near} {zip} • {d.live}</p>
-      <p className="text-xs text-white/50 mt-1">{d.highway}</p>
+      <button onClick={() => toggle('title')} className="font-bold text-left">
+        {d.marketplace} • {d.near} {zip} • {d.live} {open === 'title' ? '▴' : '▾'}
+      </button>
+
+      <button onClick={() => toggle('highway')} className="block text-left text-xs text-white/50 mt-1 hover:text-white">
+        {d.highway}
+      </button>
+
+      {open === 'title' && (
+        <div className="text-xs text-white/80 mt-3 space-y-2">
+          <div>🛒 {items.length} • {d.near} {zip}{city ? ` • ${city}` : ''} • {d.live}</div>
+          <div>Tap an item for more info. Tap its source to filter.</div>
+          {sourceFilter && (
+            <button onClick={() => setSourceFilter(null)} className="bg-white/10 text-white px-3 py-1 rounded-full font-black">{sourceFilter} ✕</button>
+          )}
+          <button onClick={load} className="block bg-white/10 text-white px-3 py-1 rounded-full font-black">Refresh now</button>
+        </div>
+      )}
+
+      {open === 'highway' && (
+        <div className="text-xs text-white/80 mt-3 space-y-1">
+          <div>{d.highway}</div>
+          <div>{d.near} {zip}{city ? ` • ${city}` : ''} • {d.live}</div>
+          <div>Updates every 10 minutes.</div>
+        </div>
+      )}
+
       {loading? <p className="text-sm mt-3 text-white/60">{d.scanningData}</p> :
-      items.length===0? <p className="text-sm mt-3 text-white/60">{d.scanningLocal}</p> :
-      (<div className="mt-3 space-y-3">{items.map(i=>(
-        <div key={i.id} className="bg-white/5 rounded-xl p-3">
-          <div className="font-semibold truncate pr-2 text-xs">{tItem(i.title, language)}</div>
+      shown.length===0? (
+        <button onClick={() => { setSourceFilter(null); load() }} className="block text-left text-sm mt-3 text-white/60 hover:text-white">
+          {d.scanningLocal}{sourceFilter ? ` • ${sourceFilter} ✕` : ''}
+        </button>
+      ) :
+      (<div className="mt-3 space-y-3">{shown.map(i=>{
+        const source = tItem(i.source || '', language)
+        return (
+        <div key={i.id} className="bg-white/5 hover:bg-white/10 rounded-xl p-3 transition">
+          <button onClick={() => toggle(i.id)} className="w-full text-left">
+            <div className="font-semibold truncate pr-2 text-xs">{tItem(i.title, language)} {open === i.id ? '▴' : '▾'}</div>
+          </button>
           <div className="flex gap-2 mt-1">
-            <p className="text-xs text-white/50">{tItem(i.source || '', language)}</p>
+            {source && (
+              <button
+                onClick={() => setSourceFilter(sourceFilter === source ? null : source)}
+                className={sourceFilter === source ? "text-xs text-black bg-white px-2 py-0.5 rounded-full font-black" : "text-xs text-white/50 hover:text-white"}
+              >
+                {source}
+              </button>
+            )}
             {i.sale_date && <p className="text-xs text-white/40">• {tItem(i.sale_date, language)}</p>}
           </div>
+
+          {open === i.id && (
+            <div className="text-xs text-white/80 mt-3 space-y-1">
+              <div className="font-bold text-white">{tItem(i.title, language)}</div>
+              {i.price && <div>💲 {i.price}</div>}
+              {source && <div>{source}</div>}
+              {i.sale_date && <div>📅 {tItem(i.sale_date, language)}</div>}
+              <div>📍 {d.near} {zip}{city ? ` • ${city}` : ''}</div>
+              {i.address && <div>{i.address}</div>}
+              {i.description && <div>{i.description}</div>}
+              {i.url && (
+                <a href={i.url} target="_blank" rel="noreferrer" className="inline-block bg-white/10 text-white px-3 py-1 rounded-full font-black mt-1">
+                  Open ↗
+                </a>
+              )}
+            </div>
+          )}
         </div>
-      ))}</div>)}
+      )})}</div>)}
     </div>
   )
 }
