@@ -64,7 +64,9 @@ export default function AIMayor() {
   const { language } = useLanguage()
   const dict = D[language] || D.en
   const effCity = city || zip || 'LOCAL'
-  const [brief, setBrief] = useState('...')
+  const [parts, setParts] = useState<any>(null)
+  const [open, setOpen] = useState<string | null>(null)
+  const toggle = (k: string) => setOpen(open === k ? null : k)
 
   useEffect(() => {
     const run = async () => {
@@ -77,15 +79,62 @@ export default function AIMayor() {
       const tt = w?.temp? Math.round(w.temp) : 65
       const tempStr = tt >= 85? dict.hot.replace('{T}', String(tt)) : dict.mild.replace('{T}', String(tt))
       const date = new Date().toLocaleDateString(language, { weekday: 'long', day: 'numeric', month: 'short' })
-      setBrief(`${g} ${effCity} • ${tempStr} • ${dict.first.replace('{C}', effCity)} • 📅 ${date} • ${dict.watch.replace('{C}', effCity)}`)
+      setParts({
+        greeting: `${g} ${effCity}`,
+        weather: tempStr,
+        temp: tt,
+        desc: w?.description || w?.weather?.[0]?.main || '',
+        first: dict.first.replace('{C}', effCity),
+        date,
+        watch: dict.watch.replace('{C}', effCity),
+      })
     }
     run()
   }, [effCity, language, dict])
 
-  return (
+  if (!parts) return (
     <div className="bg-gradient-to-r from-purple-600/20 to-blue-600/20 rounded-2xl p-4 border border-white/10">
       <div className="text-purple-300 font-black text-xs">{dict.t} • LIVE • {effCity.toUpperCase()}</div>
-      <div className="text-white text-sm mt-1 leading-relaxed">{brief}</div>
+      <div className="text-white text-sm mt-1 leading-relaxed">...</div>
+    </div>
+  )
+
+  return (
+    <div className="bg-gradient-to-r from-purple-600/20 to-blue-600/20 rounded-2xl p-4 border border-white/10">
+      <button onClick={() => toggle('all')} className="w-full text-left text-purple-300 font-black text-xs">
+        {dict.t} • LIVE • {effCity.toUpperCase()} {open === 'all' ? '▴' : '▾'}
+      </button>
+
+      <div className="text-white text-sm mt-1 leading-relaxed">
+        <button onClick={() => toggle('greeting')} className="hover:text-purple-300">{parts.greeting}</button>
+        {' • '}
+        <button onClick={() => toggle('weather')} className="hover:text-purple-300">{parts.weather}</button>
+        {' • '}
+        <button onClick={() => toggle('first')} className="hover:text-purple-300">{parts.first}</button>
+        {' • '}
+        <button onClick={() => toggle('date')} className="hover:text-purple-300">📅 {parts.date}</button>
+        {' • '}
+        <button onClick={() => toggle('watch')} className="hover:text-purple-300">{parts.watch}</button>
+      </div>
+
+      {open === 'all' && (
+        <div className="text-white/80 text-xs mt-3 space-y-1">
+          <div>📍 {effCity}{zip ? ` • ${zip}` : ''}</div>
+          <div>🌡 {parts.weather}{parts.desc ? ` • ${parts.desc}` : ''}</div>
+          <div>📅 {parts.date}</div>
+          <div>👀 {parts.watch}</div>
+        </div>
+      )}
+      {open === 'greeting' && <div className="text-white/80 text-xs mt-3">📍 {effCity}{zip ? ` • ${zip}` : ''} — this briefing is for your area.</div>}
+      {open === 'weather' && <div className="text-white/80 text-xs mt-3">🌡 {parts.temp}°F in {effCity}{parts.desc ? ` • ${parts.desc}` : ''}</div>}
+      {open === 'first' && <div className="text-white/80 text-xs mt-3">✍️ {parts.first} — tap the post box in the center to post first today.</div>}
+      {open === 'date' && <div className="text-white/80 text-xs mt-3">📅 {new Date().toLocaleDateString(language, { weekday:'long', year:'numeric', month:'long', day:'numeric' })}</div>}
+      {open === 'watch' && (
+        <div className="text-white/80 text-xs mt-3 space-y-1">
+          <div>👀 {parts.watch}</div>
+          <div>Weather, emergencies, and new posts near {effCity}.</div>
+        </div>
+      )}
     </div>
   )
 }
