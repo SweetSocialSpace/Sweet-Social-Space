@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { createClient } from '@/lib/supabase/client'
 import { useLocation } from '@/lib/location-context'
 import { useLocationScope } from '@/hooks/useLocationScope'
@@ -62,7 +63,7 @@ const D: Record<string, any> = {
   my: { justNow:"အခုလေးတင်", mAgo:"မိနစ်အကြာ", hAgo:"နာရီအကြာ", dAgo:"ရက်အကြာ", latest:"⚠ နောက်ဆုံးသတိပေးချက်များ", loadingLoc:"တည်နေရာတင်နေသည်...", loading:"တင်နေသည်...", allClear:"✅ အားလုံးရှင်းလင်းသည် — တက်ကြွသောသတိပေးချက်မရှိပါ", alert:"သတိပေးချက်" },
 }
 
-type Alert = { id: string; title?: string; body?: string; severity?: string; created_at: string; latitude?: number | null; longitude?: number | null }
+type Alert = { id: string; title?: string; body?: string; severity?: string; created_at: string; latitude?: number | null; longitude?: number | null; [k: string]: any }
 
 function timeAgo(iso:string, d:any){ try { const s = Math.floor((Date.now()-new Date(iso).getTime())/1000); if(s<60) return d.justNow; const m=Math.floor(s/60); if(m<60) return `${m}${d.mAgo}`; const h=Math.floor(m/60); if(h<24) return `${h}${d.hAgo}`; return `${Math.floor(h/24)}${d.dAgo}` } catch { return '' } }
 
@@ -73,6 +74,18 @@ export function LatestAlerts(){
   const d = D[language] || D.en
   const [alerts, setAlerts]=useState<Alert[]>([])
   const [loading, setLoading]=useState(true)
+  const [selectedId, setSelectedId]=useState<string | null>(null)
+  const [showDetail, setShowDetail]=useState(false)
+
+  useEffect(()=>{
+    if(!showDetail) return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const t = setTimeout(()=>{
+      if(selectedId) document.getElementById(`latest-alert-${selectedId}`)?.scrollIntoView({ block:'center' })
+    }, 50)
+    return ()=>{ document.body.style.overflow = prev; clearTimeout(t) }
+  },[showDetail, selectedId])
 
   useEffect(()=>{
     if (!zip) return
@@ -81,33 +94,20 @@ export function LatestAlerts(){
       try {
         const supabase = createClient() as any
         let data: any[] = []
-
         if (filter.lat!= null && filter.lng!= null) {
-          const radiusMiles = { '5mi': 5, '10mi': 10, '15mi': 15, '20mi': 20 }[filter.scope] || 10
+          const radiusMiles = { '5mi': 5, '10mi': 10, '15mi': 15, '20mi': 20 }[filter.scope as string] || 10
           const bbox = bboxForRadius(filter.lat, filter.lng, radiusMiles)
-
           const { data: alertData } = await supabase
-          .from('alerts')
-          .select('*')
-          .eq('is_active', true)
-          .gte('latitude', bbox.minLat)
-          .lte('latitude', bbox.maxLat)
-          .gte('longitude', bbox.minLng)
-          .lte('longitude', bbox.maxLng)
-          .order('created_at',{ascending:false})
-          .limit(10)
-
-          if (alertData) {
-            data = applyScope(alertData, filter)
-          }
+            .from('alerts').select('*').eq('is_active', true)
+            .gte('latitude', bbox.minLat).lte('latitude', bbox.maxLat)
+            .gte('longitude', bbox.minLng).lte('longitude', bbox.maxLng)
+            .order('created_at',{ascending:false}).limit(20)
+          if (alertData) data = applyScope(alertData, filter)
         } else {
-          const { data: alertData } = await supabase.from('alerts').select('*').eq('is_active', true).eq('zip_code', zip).order('created_at',{ascending:false}).limit(5)
+          const { data: alertData } = await supabase.from('alerts').select('*').eq('is_active', true).eq('zip_code', zip).order('created_at',{ascending:false}).limit(20)
           data = alertData || []
         }
-
-        if(mounted && data.length > 0){ setAlerts(data); setLoading(false); return }
-
-        if(mounted) setLoading(false)
+        if(mounted){ setAlerts(data); setLoading(false) }
       } catch { if(mounted) setLoading(false) }
     }
     const setup = async()=>{
@@ -121,12 +121,81 @@ export function LatestAlerts(){
     return ()=>{ mounted = false; try { if (ch) { const supabase = createClient() as any; supabase.removeChannel(ch) } } catch {}; try { clearInterval(intervalId) } catch {} }
   },[zip, lat, lng, filter])
 
+  const open = (id: string | null) => { setSelectedId(id); setShowDetail(true) }
+  const fmtDate = (v:any)=>{ if(!v) return null; const dt=new Date(v); return isNaN(dt.getTime()) ? String(v) : dt.toLocaleString() }
+
   if (!zip) return (<div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white"><p className="font-bold">{d.latest}</p><p className="text-sm mt-2 text-white/60">{d.loadingLoc}</p></div>)
+
   return (
-    <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
-      <p className="font-bold">{d.latest} • {zip}</p>
-      {loading? <p className="text-sm mt-2 text-white/60">{d.loading}</p> : alerts.length===0? (<p className="text-sm mt-2 text-white/80">{d.allClear}</p>) : (<div className="mt-3 space-y-3">{alerts.map(a=>(<div key={a.id} className="border-b border-white/10 pb-2 last:border-0 last:pb-0"><p className="text-sm font-semibold truncate">{a.title || d.alert}</p>{a.body && <p className="text-xs text-white/70 line-clamp-2 mt-1">{a.body}</p>}<p className="text-xs text-white/40 mt-1">🕒 {timeAgo(a.created_at, d)} {a.severity? `• ${a.severity}`:''}</p></div>))}</div>)}
-    </div>
+    <>
+      <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white" style={{ pointerEvents:'auto' }}>
+        <p className="font-bold cursor-pointer" onClick={()=>open(alerts[0]?.id || null)}>{d.latest} • {zip}{alerts.length>0 ? ` (${alerts.length})` : ''}</p>
+        {loading ? <p className="text-sm mt-2 text-white/60">{d.loading}</p>
+        : alerts.length===0 ? <p className="text-sm mt-2 text-white/80 cursor-pointer" onClick={()=>open(null)}>{d.allClear}</p>
+        : (
+          <div className="mt-3 space-y-3">
+            {alerts.slice(0,5).map(a=>(
+              <div key={a.id} onClick={()=>open(a.id)} className="border-b border-white/10 pb-2 last:border-0 last:pb-0 cursor-pointer">
+                <p className="text-sm font-semibold truncate">{a.title || d.alert}</p>
+                {a.body && <p className="text-xs text-white/70 line-clamp-2 mt-1">{a.body}</p>}
+                <p className="text-xs text-white/40 mt-1">🕒 {timeAgo(a.created_at, d)} {a.severity ? `• ${a.severity}` : ''}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {showDetail && createPortal(
+        <div className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" style={{ pointerEvents:'auto' }} onClick={()=>setShowDetail(false)}>
+          <div className="bg-gradient-to-br from-red-950 via-zinc-900 to-black border border-white/15 rounded-2xl w-full max-w-md shadow-2xl flex flex-col" style={{ pointerEvents:'auto', height:'85vh', maxHeight:'85vh' }} onClick={e=>e.stopPropagation()}>
+            <div className="flex items-start justify-between p-5 pb-3 shrink-0">
+              <div>
+                <div className="text-xs font-black tracking-widest text-red-400">{d.latest}</div>
+                <div className="text-white font-black text-sm mt-1">{zip}{alerts.length>0 ? ` · ${alerts.length}` : ''}</div>
+              </div>
+              <button onClick={()=>setShowDetail(false)} className="bg-white/10 text-white w-8 h-8 rounded-full font-black leading-none shrink-0">×</button>
+            </div>
+
+            <div className="overflow-y-auto overscroll-contain px-5 flex-1" style={{ WebkitOverflowScrolling:'touch' } as any} onWheel={e=>e.stopPropagation()}>
+              {alerts.length===0 ? (
+                <div className="bg-green-500/10 border border-green-400/30 rounded-xl p-3">
+                  <div className="text-green-300 font-bold text-sm">{d.allClear}</div>
+                </div>
+              ) : (
+                <div className="space-y-3 pb-2">
+                  {alerts.map(a=>{
+                    const selected = a.id === selectedId
+                    const place = a.address || a.location || a.city || a.area || a.zip_code || null
+                    const kind = a.type || a.category || a.source || null
+                    const expires = a.expires_at || a.expires || a.ends_at || null
+                    return (
+                      <div key={a.id} id={`latest-alert-${a.id}`} onClick={()=>setSelectedId(a.id)}
+                        className={selected ? 'bg-red-500/15 border border-red-400/50 rounded-xl p-3 cursor-pointer' : 'bg-white/5 border border-white/10 rounded-xl p-3 cursor-pointer'}>
+                        <div className="text-white font-black text-sm leading-snug">{a.title || d.alert}</div>
+                        <div className="flex flex-wrap gap-1 mt-2">
+                          {a.severity && <span className="bg-red-500 text-white text- font-black px-2 py-0.5 rounded-full">{a.severity}</span>}
+                          {kind && <span className="bg-white/15 text-white text- font-black px-2 py-0.5 rounded-full">{kind}</span>}
+                          <span className="bg-white/15 text-white text- font-black px-2 py-0.5 rounded-full">🕒 {timeAgo(a.created_at, d)}</span>
+                        </div>
+                        {a.body && <div className="text-white/80 text-sm mt-3 leading-relaxed whitespace-pre-wrap">{a.body}</div>}
+                        {place && <div className="text-white/50 text-xs mt-3">📍 {place}</div>}
+                        <div className="text-white/40 text-xs mt-1">{fmtDate(a.created_at)}</div>
+                        {expires && <div className="text-white/40 text-xs">Expires: {fmtDate(expires)}</div>}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2 p-5 pt-3 shrink-0">
+              <button onClick={()=>setShowDetail(false)} className="flex-1 bg-white text-black text-xs font-black px-3 py-2 rounded-full hover:bg-red-400 transition">OK</button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+    </>
   )
 }
 export default LatestAlerts
