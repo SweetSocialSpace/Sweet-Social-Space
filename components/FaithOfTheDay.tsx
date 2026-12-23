@@ -101,13 +101,15 @@ export default function FaithOfTheDay() {
   const router = useRouter()
   const [today, setToday] = useState<VerseData>({ verse:"", ref:"", prompt:"", fromBible:false })
   const [loading, setLoading] = useState(true)
+  const [open, setOpen] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const toggle = (k: string) => setOpen(open === k ? null : k)
 
   useEffect(() => {
     let cancelled = false
     const loadWholeBible = async () => {
       setLoading(true)
       try {
-        // Whole Bible random via your API route - now with lang
         const res = await fetch(`/api/faith?lang=${language}`, { next: { revalidate: 3600 } } as any)
         if (res.ok) {
           const data = await res.json()
@@ -126,7 +128,6 @@ export default function FaithOfTheDay() {
         }
         throw new Error("API fail")
       } catch {
-        // Fallback to 8-verse rotation if API down - still translated for major langs
         const fbList = FALLBACK[language] || FALLBACK.en
         const dayIndex = new Date().getDate() % fbList.length
         if (!cancelled) {
@@ -139,11 +140,29 @@ export default function FaithOfTheDay() {
     return () => { cancelled = true }
   }, [language])
 
+  const share = async () => {
+    const text = `"${today.verse}" - ${today.ref} - from Sweet Social Space`
+    try {
+      if (typeof navigator !== 'undefined' && (navigator as any).share) {
+        await (navigator as any).share({ text })
+        return
+      }
+    } catch {}
+    if(typeof navigator!== 'undefined' && navigator.clipboard) {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    }
+  }
+
   if (!zip) {
     return (
       <div className="bg-gradient-to-br from-purple-900 via-indigo-900 to-black rounded-2xl p-5 border border-white/10">
-        <div className="text-xs font-black tracking-widest text-yellow-400">{d.title}</div>
+        <button onClick={() => toggle('finding')} className="text-xs font-black tracking-widest text-yellow-400 text-left">
+          {d.title} {open === 'finding' ? '▴' : '▾'}
+        </button>
         <div className="text-white/60 text-xs mt-2">{d.finding}</div>
+        {open === 'finding' && <div className="text-white/80 text-xs mt-2">Waiting for your ZIP so Faith of the Day can load for your block.</div>}
       </div>
     )
   }
@@ -151,25 +170,71 @@ export default function FaithOfTheDay() {
   return (
     <div className="bg-gradient-to-br from-purple-900 via-indigo-900 to-black rounded-2xl p-5 border border-white/10 shadow-xl relative overflow-hidden">
       <div className="absolute top-0 right-0 w-20 h-20 bg-yellow-400/20 rounded-full blur-2xl" />
-      <div className="flex items-center justify-between mb-3">
-        <span className="text-xs font-black tracking-widest text-yellow-400">{d.title}</span>
-        <span className="text-xs bg-white/10 text-white/60 px-2 py-1 rounded-full">{today.fromBible ? d.wholeBible : d.live}</span>
+      <div className="flex items-center justify-between mb-3 relative">
+        <button onClick={() => toggle('title')} className="text-xs font-black tracking-widest text-yellow-400 text-left">
+          {d.title} {open === 'title' ? '▴' : '▾'}
+        </button>
+        <button onClick={() => toggle('source')} className="text-xs bg-white/10 text-white/60 px-2 py-1 rounded-full">
+          {today.fromBible ? d.wholeBible : d.live}
+        </button>
       </div>
+
+      {open === 'title' && !loading && (
+        <div className="text-white/80 text-xs mb-3 relative space-y-1">
+          <div>✝️ {today.ref}</div>
+          <div>{d.thought} {today.prompt}</div>
+        </div>
+      )}
+
+      {open === 'source' && (
+        <div className="text-white/80 text-xs mb-3 relative">
+          {today.fromBible ? d.wholeBible : d.live} • {zip}
+        </div>
+      )}
+
       {loading ? (
-        <div className="text-white/60 text-sm">{d.loading}</div>
+        <div className="text-white/60 text-sm relative">{d.loading}</div>
       ) : (
         <>
-          <div className="text-white font-black text-lg leading-tight">"{today.verse}"</div>
-          <div className="text-yellow-400 font-black text-xs mt-2 tracking-widest">{today.ref}</div>
-          <div className="mt-4 bg-white/10 rounded-xl p-3 border border-white/10">
-            <div className="text-white/60 text-xs font-black tracking-widest mb-1">{d.thought}</div>
+          <button onClick={() => toggle('verse')} className="block text-left text-white font-black text-lg leading-tight relative">
+            "{today.verse}" {open === 'verse' ? '▴' : '▾'}
+          </button>
+
+          <button onClick={() => toggle('ref')} className="block text-left text-yellow-400 font-black text-xs mt-2 tracking-widest relative">
+            {today.ref}
+          </button>
+
+          {open === 'verse' && (
+            <div className="text-white/80 text-xs mt-3 relative space-y-1">
+              <div>"{today.verse}"</div>
+              <div className="text-yellow-400 font-black">{today.ref}</div>
+            </div>
+          )}
+
+          {open === 'ref' && (
+            <div className="text-white/80 text-xs mt-3 relative space-y-1">
+              <div>📖 {today.ref}</div>
+              <div>{today.fromBible ? d.wholeBible : d.live}</div>
+            </div>
+          )}
+
+          <button onClick={() => toggle('thought')} className="block w-full text-left mt-4 bg-white/10 rounded-xl p-3 border border-white/10 relative">
+            <div className="text-white/60 text-xs font-black tracking-widest mb-1">{d.thought} {open === 'thought' ? '▴' : '▾'}</div>
             <div className="text-white text-sm font-bold leading-snug">{today.prompt}</div>
-          </div>
+            {open === 'thought' && (
+              <div className="text-white/80 text-xs mt-2">
+                "{today.verse}" — {today.ref}
+              </div>
+            )}
+          </button>
         </>
       )}
-      <div className="mt-4 flex gap-2">
+
+      <div className="mt-4 flex gap-2 relative">
         <button onClick={()=> router.push(`/feed?filter=faith`)} className="flex-1 bg-white text-black text-xs font-black px-3 py-2 rounded-full text-center hover:bg-yellow-400 transition">{d.see}</button>
-        <button onClick={()=> { if(typeof navigator!== 'undefined' && navigator.clipboard) { navigator.clipboard.writeText(`"${today.verse}" - ${today.ref} - from Sweet Social Space`) } }} className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">{d.share}</button>
+        <button onClick={share} className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">
+          {copied ? 'Copied ✓' : d.share}
+        </button>
       </div>
     </div>
   )
