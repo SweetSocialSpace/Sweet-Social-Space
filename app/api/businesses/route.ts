@@ -88,19 +88,23 @@ function parse(json: any, la: number, ln: number) {
 
 async function overpass(q: string) {
   const servers = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']
-  for (const server of servers) {
-    try {
-      const res = await fetch(server, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': 'SweetSocialSpace/1.0 (sweetsocialspace.com)',
-        },
-        body: 'data=' + encodeURIComponent(q),
-      })
-      if (!res.ok) continue
-      return await res.json()
-    } catch {}
+  // Two rounds: these free servers fail sometimes, a retry usually lands.
+  for (let round = 0; round < 2; round++) {
+    for (const server of servers) {
+      try {
+        const res = await fetch(server, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'User-Agent': 'SweetSocialSpace/1.0 (sweetsocialspace.com)',
+          },
+          body: 'data=' + encodeURIComponent(q),
+        })
+        if (!res.ok) continue
+        const json = await res.json()
+        if (json && Array.isArray(json.elements)) return json
+      } catch {}
+    }
   }
   return null
 }
@@ -179,10 +183,7 @@ export async function GET(req: NextRequest) {
   // OpenStreetMap wants its search radius in meters, that's their rule:
   // 16000 = about 10 miles for the majors, 8000 = about 5 miles for the rest.
   // Majors get their own search so the cap on the rest can't cut them off.
-  const civicQ = `[out:json][timeout:25];(
-    nwr["amenity"~"^(police|fire_station|library|community_centre)$"]["name"](around:16000,${la},${ln});
-    nwr["office"="government"]["name"~"sheriff|police|fire",i](around:16000,${la},${ln});
-  );out center tags;`
+  const civicQ = `[out:json][timeout:25];nwr["amenity"~"^(police|fire_station|library|community_centre)$"]["name"](around:16000,${la},${ln});out center tags;`
 
   const restQ = `[out:json][timeout:25];(
     nwr["amenity"~"^(restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:8000,${la},${ln});
@@ -220,8 +221,14 @@ export async function GET(req: NextRequest) {
   const others = found.filter(b => rank(b) === 3).slice(0, 25)
   const businesses = [...majors, ...others].map(({ _dist, ...rest }) => rest)
 
+  // Never cache an answer with no majors: that means a search failed,
+  // and the next load should get to try again.
+  const cache = majors.length > 0
+    ? 'public, s-maxage=3600, stale-while-revalidate=86400'
+    : 'no-store'
+
   return NextResponse.json(
     { businesses, center: { lat: la, lng: ln, zip } },
-    { headers: { 'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400' } }
+    { headers: { 'Cache-Control': cache } }
   )
 }
