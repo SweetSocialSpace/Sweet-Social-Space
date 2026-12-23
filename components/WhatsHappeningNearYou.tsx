@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { useLocation } from '@/lib/location-context'
 import { useLanguage } from '@/lib/language-context'
 
-type EventItem = { id: string; title: string; venue?: string; icon?: string; source?: string }
+type EventItem = { id: string; title: string; venue?: string; icon?: string; source?: string; date?: string; time?: string; url?: string; description?: string; address?: string }
 
 const D: Record<string, any> = {
   en: { what:"What's happening near you", near:"Near", locating:"Locating...", loading:"Loading...", checking:"Checking", eventsIn:"Events in", infoHighway:"Information Highway", live:"Live: SeatGeek + External APIs • 15mi radius" },
@@ -135,63 +135,121 @@ export function WhatsHappeningNearYou(){
   const d = D[language] || D.en
   const [events, setEvents] = useState<EventItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [open, setOpen] = useState<string | null>(null)
+  const toggle = (k: string) => setOpen(open === k ? null : k)
+
+  const load = async()=>{
+    if (!zip) return
+    try{
+      setLoading(true)
+      const res = await fetch(`/api/events?zip=${encodeURIComponent(zip)}&lat=${lat}&lon=${lng}`)
+      if (res.ok) {
+        const json = await res.json()
+        setEvents((json.events || []).slice(0,5)); setLoading(false)
+      }
+      const extRes = await fetch(`/api/external-events?zip=${encodeURIComponent(zip)}&city=${encodeURIComponent(city || '')}&lat=${lat}&lon=${lng}`)
+      if (extRes.ok) {
+        const json = await extRes.json()
+        if(json.events && json.events.length > 0) {
+          setEvents((prev: EventItem[]) => [...prev, ...json.events].slice(0,5))
+        }
+      }
+      setLoading(false)
+    }catch{ 
+      setEvents([{ id: 'fallback-1', title: `${d.eventsIn} ${city || zip}`, icon: '🎉', source: 'Local' }])
+      setLoading(false)
+    }
+  }
 
   useEffect(()=>{
     if (!zip) return
-    let mounted = true
-    const load = async()=>{
-      try{
-        setLoading(true)
-        const res = await fetch(`/api/events?zip=${encodeURIComponent(zip)}&lat=${lat}&lon=${lng}`)
-        if (res.ok) {
-          const json = await res.json()
-          if(mounted) { setEvents((json.events || []).slice(0,5)); setLoading(false) }
-        }
-        const extRes = await fetch(`/api/external-events?zip=${encodeURIComponent(zip)}&city=${encodeURIComponent(city || '')}&lat=${lat}&lon=${lng}`)
-        if (extRes.ok) {
-          const json = await extRes.json()
-          if(mounted && json.events && json.events.length > 0) {
-            setEvents((prev: EventItem[]) => [...prev, ...json.events].slice(0,5))
-          }
-        }
-        if(mounted) setLoading(false)
-      }catch{ 
-        if(mounted) {
-          setEvents([{ id: 'fallback-1', title: `${d.eventsIn} ${city || zip}`, icon: '🎉', source: 'Local' }])
-          setLoading(false)
-        }
-      }
-    }
     load()
     const id = setInterval(load, 30*60*1000)
-    return ()=>{ mounted = false; try { clearInterval(id) } catch {} }
+    return ()=>{ try { clearInterval(id) } catch {} }
   },[zip, city, lat, lng, d.eventsIn])
 
   if (!zip) return (
     <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
-      <p className="font-bold">📍 {d.what}</p>
+      <button onClick={() => toggle('locating')} className="font-bold text-left">📍 {d.what} {open === 'locating' ? '▴' : '▾'}</button>
       <p className="text-xs text-white/50 mt-1">{d.locating}</p>
+      {open === 'locating' && <p className="text-xs text-white/70 mt-2">Waiting for your ZIP / city so events near you can load.</p>}
     </div>
   )
 
   return (
     <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
-      <p className="font-bold">📍 {d.what}</p>
-      <p className="text-xs text-white/50 mt-1">{d.near} {zip} {city? `• ${city}`:''} • {d.infoHighway}</p>
+      <button onClick={() => toggle('title')} className="font-bold text-left">
+        📍 {d.what} {open === 'title' ? '▴' : '▾'}
+      </button>
+
+      <button onClick={() => toggle('near')} className="block text-left text-xs text-white/50 mt-1 hover:text-white">
+        {d.near} {zip} {city? `• ${city}`:''} • {d.infoHighway}
+      </button>
+
+      {open === 'title' && (
+        <div className="text-xs text-white/80 mt-3 space-y-1">
+          <div>🎉 {events.length} events showing near {city || zip}</div>
+          <div>Tap any event below for more info.</div>
+        </div>
+      )}
+
+      {open === 'near' && (
+        <div className="text-xs text-white/80 mt-3 space-y-1">
+          <div>📍 {d.near} {zip}{city ? ` • ${city}` : ''}</div>
+          <div>{d.live}</div>
+        </div>
+      )}
+
       {loading? <p className="text-sm mt-3 text-white/60">{d.loading}</p> : events.length===0? (
-        <p className="text-sm mt-3 text-white/70">{d.checking} {city || zip} events...</p>
+        <button onClick={load} className="block text-left text-sm mt-3 text-white/70 hover:text-white">
+          {d.checking} {city || zip} events... tap to check again
+        </button>
       ):(
         <div className="mt-3 space-y-2.5">
           {events.map(ev=>(
             <div key={ev.id} className="bg-white/5 hover:bg-white/10 rounded-xl p-3 border border-white/5 transition">
-              <p className="text-sm font-bold text-white/90 line-clamp-2">{ev.icon || '🎉'} {tTitle(ev.title, language)}</p>
-              <div className="flex gap-2 mt-1.5">
-                {ev.venue && <p className="text-xs text-white/50">{tTitle(ev.venue, language)}</p>}
-                {ev.source && <p className="text-xs text-white/30">• {tTitle(ev.source, language)}</p>}
-              </div>
+              <button onClick={() => toggle(ev.id)} className="w-full text-left">
+                <p className="text-sm font-bold text-white/90 line-clamp-2">
+                  {ev.icon || '🎉'} {tTitle(ev.title, language)} {open === ev.id ? '▴' : '▾'}
+                </p>
+                <div className="flex gap-2 mt-1.5">
+                  {ev.venue && <p className="text-xs text-white/50">{tTitle(ev.venue, language)}</p>}
+                  {ev.source && <p className="text-xs text-white/30">• {tTitle(ev.source, language)}</p>}
+                </div>
+              </button>
+
+              {open === ev.id && (
+                <div className="text-xs text-white/80 mt-3 space-y-1">
+                  <div>{ev.icon || '🎉'} {tTitle(ev.title, language)}</div>
+                  {ev.venue && <div>📍 {tTitle(ev.venue, language)}</div>}
+                  {ev.address && <div>{ev.address}</div>}
+                  {(ev.date || ev.time) && <div>📅 {[ev.date, ev.time].filter(Boolean).join(' • ')}</div>}
+                  {ev.description && <div>{ev.description}</div>}
+                  {ev.source && <div>Source: {tTitle(ev.source, language)}</div>}
+                  {!ev.date && !ev.description && !ev.address && (
+                    <div>{d.near} {city || zip} • {d.live}</div>
+                  )}
+                  {ev.url && (
+                    <a href={ev.url} target="_blank" rel="noreferrer" className="inline-block bg-white/10 text-white px-3 py-1 rounded-full font-black mt-1">
+                      Open event ↗
+                    </a>
+                  )}
+                </div>
+              )}
             </div>
           ))}
-          <p className="text-xs text-white/25 mt-1">{d.live}</p>
+
+          <button onClick={() => toggle('live')} className="block text-left text-xs text-white/25 mt-1 hover:text-white/60">
+            {d.live} {open === 'live' ? '▴' : '▾'}
+          </button>
+
+          {open === 'live' && (
+            <div className="text-xs text-white/80 mt-2 space-y-2">
+              <div>{d.live}</div>
+              <div>Updates every 30 minutes.</div>
+              <button onClick={load} className="bg-white/10 text-white px-3 py-1 rounded-full font-black">Refresh now</button>
+            </div>
+          )}
         </div>
       )}
     </div>
