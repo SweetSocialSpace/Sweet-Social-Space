@@ -110,7 +110,7 @@ async function overpass(q: string) {
 }
 
 // The majors by name search, for places the map data forgot to tag.
-async function civicByName(zip: string, city: string, la: number, ln: number) {
+async function civicByName(zip: string, city: string, la: number, ln: number, radiusMi: number) {
   const area = zip && zip !== 'GLOBAL' ? zip : city
   if (!area) return []
   const searches: [string, string][] = [
@@ -135,7 +135,7 @@ async function civicByName(zip: string, city: string, la: number, ln: number) {
         const eLa = Number(r.lat), eLn = Number(r.lon)
         if (isNaN(eLa) || isNaN(eLn)) continue
         const miles = distMi(la, ln, eLa, eLn)
-        if (miles > 15) continue
+        if (miles > radiusMi) continue
         const a = r.address || {}
         const address = [
           [a.house_number, a.road].filter(Boolean).join(' '),
@@ -171,6 +171,12 @@ export async function GET(req: NextRequest) {
   if (la != null && (isNaN(la) || la < -90 || la > 90)) la = null
   if (ln != null && (isNaN(ln) || ln < -180 || ln > 180)) ln = null
 
+  // The user's radius selector: 5, 10, 15, or 20 miles.
+  let radiusMi = Number(sp.get('radius')) || 10
+  if (radiusMi < 1) radiusMi = 1
+  if (radiusMi > 25) radiusMi = 25
+  const radiusM = Math.round(radiusMi * 1609) // OpenStreetMap wants meters
+
   // The ZIP always wins: search around the ZIP center, period.
   if (zip && zip !== 'GLOBAL') {
     const g = await geocode(zip, city)
@@ -180,24 +186,24 @@ export async function GET(req: NextRequest) {
   }
   if (la == null || ln == null) return NextResponse.json({ businesses: [], center: null })
 
-  // OpenStreetMap wants its search radius in meters, that's their rule:
-  // 16000 = about 10 miles for the majors, 8000 = about 5 miles for the rest.
   // Majors get their own search so the cap on the rest can't cut them off.
-  const civicQ = `[out:json][timeout:25];nwr["amenity"~"^(police|fire_station|library|community_centre)$"]["name"](around:16000,${la},${ln});out center tags;`
+  // Both searches use the radius the user picked.
+  const civicQ = `[out:json][timeout:25];nwr["amenity"~"^(police|fire_station|library|community_centre)$"]["name"](around:${radiusM},${la},${ln});out center tags;`
 
   const restQ = `[out:json][timeout:25];(
-    nwr["amenity"~"^(restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:8000,${la},${ln});
-    nwr["shop"~"^(supermarket|convenience|bakery|hairdresser|beauty)$"]["name"](around:8000,${la},${ln});
-    nwr["leisure"="fitness_centre"]["name"](around:8000,${la},${ln});
-  );out center tags 600;`
+    nwr["amenity"~"^(restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:${radiusM},${la},${ln});
+    nwr["shop"~"^(supermarket|convenience|bakery|hairdresser|beauty)$"]["name"](around:${radiusM},${la},${ln});
+    nwr["leisure"="fitness_centre"]["name"](around:${radiusM},${la},${ln});
+  );out center tags 800;`
 
   const found: any[] = []
-  const names = new Set<string>()
+  const seen = new Set<string>()
   const addAll = (list: any[]) => {
     for (const b of list) {
-      const key = b.name.toLowerCase()
-      if (names.has(key)) continue
-      names.add(key)
+      // Same name at a different location is a different branch, keep it.
+      const key = b.name.toLowerCase() + '|' + (b.address || `${b.latitude},${b.longitude}`)
+      if (seen.has(key)) continue
+      seen.add(key)
       found.push(b)
     }
   }
@@ -208,7 +214,7 @@ export async function GET(req: NextRequest) {
   const restJson = await overpass(restQ)
   if (restJson) addAll(parse(restJson, la, ln))
 
-  addAll(await civicByName(zip, city, la, ln))
+  addAll(await civicByName(zip, city, la, ln, radiusMi))
 
   found.sort((a, b) => {
     const ra = rank(a), rb = rank(b)
@@ -219,9 +225,9 @@ export async function GET(req: NextRequest) {
   // Guaranteed slots per category, so no category crowds out another
   // in any ZIP. Majors first, then the regular businesses.
   const slots: Record<string, number> = {
-    police: 5, fire: 5, library: 3, community: 2,
-    restaurant: 6, grocery: 5, bank: 4, pharmacy: 3,
-    cafe: 3, gas: 2, salon: 2, gym: 2,
+    police: 6, fire: 6, library: 4, community: 3,
+    restaurant: 8, grocery: 8, bank: 6, pharmacy: 4,
+    cafe: 4, gas: 3, salon: 3, gym: 3,
   }
   const majors: any[] = []
   for (const cat of CIVIC) {
@@ -246,7 +252,7 @@ export async function GET(req: NextRequest) {
     : 'no-store'
 
   return NextResponse.json(
-    { businesses, center: { lat: la, lng: ln, zip } },
+    { businesses, center: { lat: la, lng: ln, zip, radiusMi } },
     { headers: { 'Cache-Control': cache } }
   )
 }
