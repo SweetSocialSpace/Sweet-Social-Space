@@ -181,7 +181,7 @@ export function BusinessDirectory(){
         } catch {}
         const params = new URLSearchParams({ zip: String(zip), city: city || '' })
         if (la != null && ln != null) { params.set('lat', String(la)); params.set('lng', String(ln)) }
-        const res = await fetch(`/api/businesses?${params.toString()}&v=5`)
+        const res = await fetch(`/api/businesses?${params.toString()}&v=7`)
         if (res.ok) {
           const j = await res.json()
           if (mounted) setBiz(j.businesses || [])
