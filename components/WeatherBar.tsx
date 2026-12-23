@@ -68,13 +68,18 @@ export default function WeatherBar() {
   const [temp, setTemp] = useState<number | null>(null)
   const [desc, setDesc] = useState('')
   const [city, setCity] = useState('')
+  const [extra, setExtra] = useState<any>({})
+  const [open, setOpen] = useState<string | null>(null)
   const yourArea = D[language] || D.en
+  const toggle = (k: string) => setOpen(open === k ? null : k)
+  const toF = (v: any) => v == null ? null : Math.round(Number(v) > 150 ? (Number(v) - 273.15) * 9/5 + 32 : Number(v))
 
   const load = async () => {
     if (!zip) {
       setCity(globalCity || '')
       setDesc('')
       setTemp(null)
+      setExtra({})
       return
     }
     try {
@@ -88,6 +93,13 @@ export default function WeatherBar() {
       }
       setDesc((data?.description || data?.weather?.[0]?.description || '').toLowerCase())
       setCity(data?.city || data?.name || globalCity || '')
+      setExtra({
+        feels: toF(data?.feels_like ?? data?.main?.feels_like),
+        high: toF(data?.temp_max ?? data?.main?.temp_max),
+        low: toF(data?.temp_min ?? data?.main?.temp_min),
+        humidity: data?.humidity ?? data?.main?.humidity ?? null,
+        wind: data?.wind_speed ?? data?.wind?.speed ?? null,
+      })
     } catch {}
   }
 
@@ -102,14 +114,73 @@ export default function WeatherBar() {
   return (
     <div className="bg-black/50 backdrop-blur-2xl rounded-2xl border border-white/10 p-4">
       <div className="flex items-center justify-between">
-        <span className="text-white font-black text-xs tracking-widest">{t.weather?.weather || 'WEATHER'}</span>
-        <span className="text-[10px] bg-green-500 text-black px-2 py-0.5 rounded-full font-black">{t.weather?.live || 'LIVE'}</span>
+        <button onClick={() => toggle('weather')} className="text-white font-black text-xs tracking-widest text-left">
+          {t.weather?.weather || 'WEATHER'} {open === 'weather' ? '▴' : '▾'}
+        </button>
+        <button onClick={() => toggle('live')} className="text- bg-green-500 text-black px-2 py-0.5 rounded-full font-black">
+          {t.weather?.live || 'LIVE'}
+        </button>
       </div>
+
       <div className="flex items-center gap-3 mt-2">
-        <div className="text-white text-3xl font-black">{temp!== null? `${temp}°F` : '--°F'}</div>
-        <span className="bg-white text-black text-xs font-black px-3 py-1 rounded-full truncate max-w-[120px]">{displayCity}</span>
+        <button onClick={() => toggle('temp')} className="text-white text-3xl font-black text-left">
+          {temp!== null? `${temp}°F` : '--°F'}
+        </button>
+        <button onClick={() => toggle('city')} className="bg-white text-black text-xs font-black px-3 py-1 rounded-full truncate max-w-">
+          {displayCity}
+        </button>
       </div>
-      {desc && <div className="text-white/60 text-xs mt-2 capitalize">{desc}</div>}
+
+      {desc && (
+        <button onClick={() => toggle('desc')} className="block text-left text-white/60 text-xs mt-2 capitalize hover:text-white">
+          {desc} {open === 'desc' ? '▴' : '▾'}
+        </button>
+      )}
+
+      {open === 'weather' && (
+        <div className="text-white/80 text-xs mt-3 space-y-1">
+          <div>🌤 {displayCity}{zip ? ` • ${zip}` : ''}</div>
+          <div>{temp !== null ? `${temp}°F` : '--°F'}{desc ? ` • ${desc}` : ''}</div>
+          {extra.feels !== null && extra.feels !== undefined && <div>Feels like: {extra.feels}°F</div>}
+          {extra.high !== null && extra.high !== undefined && <div>High: {extra.high}°F</div>}
+          {extra.low !== null && extra.low !== undefined && <div>Low: {extra.low}°F</div>}
+          {extra.humidity !== null && extra.humidity !== undefined && <div>💧 Humidity: {extra.humidity}%</div>}
+          {extra.wind !== null && extra.wind !== undefined && <div>💨 Wind: {extra.wind} mph</div>}
+        </div>
+      )}
+
+      {open === 'live' && (
+        <div className="text-white/80 text-xs mt-3 space-y-1">
+          <div>🟢 {t.weather?.live || 'LIVE'} weather for {displayCity}</div>
+          <div>Updates every 5 minutes.</div>
+          <button onClick={load} className="bg-white/10 text-white px-3 py-1 rounded-full font-black">Refresh now</button>
+        </div>
+      )}
+
+      {open === 'temp' && (
+        <div className="text-white/80 text-xs mt-3 space-y-1">
+          <div>🌡 Now: {temp !== null ? `${temp}°F` : '--°F'} in {displayCity}</div>
+          {extra.feels !== null && extra.feels !== undefined && <div>Feels like: {extra.feels}°F</div>}
+          {extra.high !== null && extra.high !== undefined && <div>High today: {extra.high}°F</div>}
+          {extra.low !== null && extra.low !== undefined && <div>Low today: {extra.low}°F</div>}
+        </div>
+      )}
+
+      {open === 'city' && (
+        <div className="text-white/80 text-xs mt-3 space-y-1">
+          <div>📍 {displayCity}</div>
+          {zip && <div>ZIP: {zip}</div>}
+          <div>Weather shown is for this area.</div>
+        </div>
+      )}
+
+      {open === 'desc' && (
+        <div className="text-white/80 text-xs mt-3 space-y-1 capitalize">
+          <div>{desc} in {displayCity}</div>
+          {extra.humidity !== null && extra.humidity !== undefined && <div className="normal-case">💧 Humidity: {extra.humidity}%</div>}
+          {extra.wind !== null && extra.wind !== undefined && <div className="normal-case">💨 Wind: {extra.wind} mph</div>}
+        </div>
+      )}
     </div>
   )
 }
