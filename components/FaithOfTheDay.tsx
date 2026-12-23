@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useLocation } from '@/lib/location-context'
 import { useRouter } from 'next/navigation'
 import { useLanguage } from '@/lib/language-context'
@@ -149,7 +150,7 @@ export default function FaithOfTheDay() {
         <button onClick={share} className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">{copied ? '✓' : d.share}</button>
       </div>
 
-      {showDetail && (
+      {showDetail && createPortal(
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4" onClick={() => setShowDetail(false)}>
           <div className="bg-gradient-to-br from-purple-900 via-indigo-900 to-black border border-white/15 rounded-2xl p-5 w-full max-w-md max-h- overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="flex items-start justify-between mb-1">
@@ -184,7 +185,8 @@ export default function FaithOfTheDay() {
               <button onClick={share} className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">{copied ? '✓' : d.share}</button>
             </div>
           </div>
-        </div>
+        </div>,
+      document.body
       )}
     </div>
   )
