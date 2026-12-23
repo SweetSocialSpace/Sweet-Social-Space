@@ -17,6 +17,14 @@ function distMi(aLa: number, aLn: number, bLa: number, bLn: number) {
   return 2 * R * Math.asin(Math.sqrt(s))
 }
 
+// Real departments first, then other civic, then everything else.
+function rank(b: any) {
+  if (/sheriff|police department|police administration|fire department|fire station/i.test(b.name)) return 0
+  if (b.category === 'library') return 1
+  if (CIVIC.includes(b.category)) return 2
+  return 3
+}
+
 async function geocode(zip: string, city: string) {
   try {
     const res = await fetch(`https://api.zippopotam.us/us/${encodeURIComponent(zip)}`)
@@ -43,6 +51,9 @@ function parse(json: any, la: number, ln: number) {
   for (const el of json.elements || []) {
     const t = el.tags || {}
     if (!t.name) continue
+    // Private security companies and bare suite numbers are not police.
+    if (/security/i.test(t.name)) continue
+    if (/^\d+\s+suite$/i.test(t.name.trim())) continue
     let cat = OSM_CATS[t.amenity] || (t.shop === 'hairdresser' || t.shop === 'beauty' ? 'salon' : t.shop ? 'grocery' : t.leisure === 'fitness_centre' ? 'gym' : t.amenity || t.shop || '')
     if (!cat || cat === 'government') {
       if (/sheriff|police/i.test(t.name)) cat = 'police'
@@ -116,6 +127,7 @@ async function civicByName(zip: string, city: string, la: number, ln: number) {
       for (const r of j || []) {
         const name = r.name || (r.display_name || '').split(',')[0]
         if (!name) continue
+        if (/security/i.test(name)) continue
         const eLa = Number(r.lat), eLn = Number(r.lon)
         if (isNaN(eLa) || isNaN(eLn)) continue
         const miles = distMi(la, ln, eLa, eLn)
@@ -198,12 +210,16 @@ export async function GET(req: NextRequest) {
   addAll(await civicByName(zip, city, la, ln))
 
   found.sort((a, b) => {
-    const ca = CIVIC.indexOf(a.category), cb = CIVIC.indexOf(b.category)
-    const ra = ca === -1 ? 99 : ca, rb = cb === -1 ? 99 : cb
+    const ra = rank(a), rb = rank(b)
     if (ra !== rb) return ra - rb
     return a._dist - b._dist
   })
-  const businesses = found.slice(0, 40).map(({ _dist, ...rest }) => rest)
+
+  // Majors first, but cap them at 15 so regular businesses get in too.
+  const majors = found.filter(b => rank(b) < 3).slice(0, 15)
+  const others = found.filter(b => rank(b) === 3).slice(0, 25)
+  const businesses = [...majors, ...others].map(({ _dist, ...rest }) => rest)
+
   return NextResponse.json(
     { businesses, center: { lat: la, lng: ln, zip } },
     { headers: { 'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400' } }
