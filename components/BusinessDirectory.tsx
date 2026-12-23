@@ -138,6 +138,9 @@ export function BusinessDirectory(){
   const [biz, setBiz] = useState<Biz[]>([])
   const [liveBiz, setLiveBiz] = useState<Biz[]>([])
   const [loading, setLoading] = useState(false)
+  const [open, setOpen] = useState<string | null>(null)
+  const [catFilter, setCatFilter] = useState<string | null>(null)
+  const toggle = (k: string) => setOpen(open === k ? null : k)
 
   useEffect(()=>{
     if (!zip) return
@@ -195,22 +198,101 @@ export function BusinessDirectory(){
   },[zip, city, filter, d])
 
   const display = biz.length > 0? biz : liveBiz
+  const shown = catFilter ? display.filter(b => (tCat(b.category, language) || b.category || '') === catFilter) : display
   const displayArea = zip === 'GLOBAL' ||!zip? (city || 'your area') : zip
 
-  if (!zip) return (<div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white"><p className="font-bold">{d.title}</p><p className="text-xs text-white/50">{d.loadingArea.replace('{area}', displayArea)}</p></div>)
+  if (!zip) return (
+    <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
+      <button onClick={() => toggle('loading')} className="font-bold text-left">{d.title} {open === 'loading' ? '▴' : '▾'}</button>
+      <p className="text-xs text-white/50">{d.loadingArea.replace('{area}', displayArea)}</p>
+      {open === 'loading' && <p className="text-xs text-white/70 mt-2">Waiting for your ZIP / city so local businesses can load.</p>}
+    </div>
+  )
 
   return (
     <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
-      <p className="font-bold">{d.title}</p>
-      <p className="text-xs text-white/50 mt-1">{d.near.replace('{area}', displayArea)}</p>
-      {loading? <p className="text-sm mt-3 text-white/60">{d.loading}</p> :
-      display.length===0? <p className="text-sm mt-3 text-white/60">{d.noBiz}</p> :
-      (<div className="mt-3 space-y-2">{display.map(b=>(
-        <div key={b.id} className="bg-white/5 rounded-xl p-2.5 text-xs flex justify-between">
-          <span className="truncate">{b.name}</span>
-          <span className="text-white/40">{tCat(b.category, language) || b.category || ''}</span>
+      <button onClick={() => toggle('title')} className="font-bold text-left">
+        {d.title} {open === 'title' ? '▴' : '▾'}
+      </button>
+
+      <button onClick={() => toggle('near')} className="block text-left text-xs text-white/50 mt-1 hover:text-white">
+        {d.near.replace('{area}', displayArea)}{city && zip !== 'GLOBAL' ? ` • ${city}` : ''}
+      </button>
+
+      {open === 'title' && (
+        <div className="text-xs text-white/80 mt-3 space-y-1">
+          <div>🏪 {display.length} {d.title} • {d.near.replace('{area}', displayArea)}</div>
+          <div>Tap a business for more info. Tap its category to filter.</div>
+          {catFilter && (
+            <button onClick={() => setCatFilter(null)} className="bg-white/10 text-white px-3 py-1 rounded-full font-black">
+              {catFilter} ✕
+            </button>
+          )}
         </div>
-      ))}</div>)}
+      )}
+
+      {open === 'near' && (
+        <div className="text-xs text-white/80 mt-3 space-y-1">
+          <div>📍 {d.near.replace('{area}', displayArea)}{city ? ` • ${city}` : ''}</div>
+          <div>{filter.scope || ''}</div>
+        </div>
+      )}
+
+      {loading? <p className="text-sm mt-3 text-white/60">{d.loading}</p> :
+      shown.length===0? (
+        <button onClick={() => setCatFilter(null)} className="block text-left text-sm mt-3 text-white/60 hover:text-white">
+          {d.noBiz}{catFilter ? ` • ${catFilter} ✕` : ''}
+        </button>
+      ) :
+      (<div className="mt-3 space-y-2">{shown.map(b=>{
+        const cat = tCat(b.category, language) || b.category || ''
+        const mapsUrl = b.latitude != null && b.longitude != null
+          ? `https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}`
+          : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.name + ' ' + (city || displayArea))}`
+
+        return (
+        <div key={b.id} className="bg-white/5 hover:bg-white/10 rounded-xl p-2.5 text-xs transition">
+          <div className="flex justify-between gap-2">
+            <button onClick={() => toggle(b.id)} className="truncate text-left font-bold text-white/90">
+              {b.name} {open === b.id ? '▴' : '▾'}
+            </button>
+            {cat && (
+              <button
+                onClick={() => setCatFilter(catFilter === cat ? null : cat)}
+                className={catFilter === cat ? "text-black bg-white px-2 py-0.5 rounded-full font-black shrink-0" : "text-white/40 hover:text-white shrink-0"}
+              >
+                {cat}
+              </button>
+            )}
+          </div>
+
+          {open === b.id && (
+            <div className="text-xs text-white/80 mt-3 space-y-1">
+              <div className="font-bold text-white">{b.name}{b.verified ? ' ✓' : ''}</div>
+              {cat && <div>🏷️ {cat}</div>}
+              <div>📍 {d.near.replace('{area}', displayArea)}{city ? ` • ${city}` : ''}</div>
+              {b.address && <div>{b.address}</div>}
+              {b.hours && <div>🕒 {b.hours}</div>}
+              {b.description && <div>{b.description}</div>}
+              <div className="flex flex-wrap gap-2 pt-1">
+                <a href={mapsUrl} target="_blank" rel="noreferrer" className="bg-white/10 text-white px-3 py-1 rounded-full font-black">
+                  Directions ↗
+                </a>
+                {b.phone && (
+                  <a href={`tel:${b.phone}`} className="bg-white/10 text-white px-3 py-1 rounded-full font-black">
+                    Call {b.phone}
+                  </a>
+                )}
+                {b.website && (
+                  <a href={b.website} target="_blank" rel="noreferrer" className="bg-white/10 text-white px-3 py-1 rounded-full font-black">
+                    Website ↗
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )})}</div>)}
     </div>
   )
 }
