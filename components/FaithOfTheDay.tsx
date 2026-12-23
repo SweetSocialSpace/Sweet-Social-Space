@@ -119,7 +119,7 @@ export default function FaithOfTheDay() {
             setToday({
   verse: text,
   ref,
-  prompt: getPromptForRef(ref, language),
+                prompt: data.prompt || getPromptForRef(ref, language),
   fromBible: true,
   original: data.original_text,
   book: data.book,
