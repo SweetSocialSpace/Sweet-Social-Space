@@ -39,14 +39,10 @@ async function geocode(zip: string, city: string) {
 }
 
 function parse(json: any, la: number, ln: number) {
-  const seen = new Set<string>()
   const out: any[] = []
   for (const el of json.elements || []) {
     const t = el.tags || {}
     if (!t.name) continue
-    const key = t.name.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
     let cat = OSM_CATS[t.amenity] || (t.shop === 'hairdresser' || t.shop === 'beauty' ? 'salon' : t.shop ? 'grocery' : t.leisure === 'fitness_centre' ? 'gym' : t.amenity || t.shop || '')
     if (!cat || cat === 'government') {
       if (/sheriff|police/i.test(t.name)) cat = 'police'
@@ -77,6 +73,25 @@ function parse(json: any, la: number, ln: number) {
     })
   }
   return out
+}
+
+async function overpass(q: string) {
+  const servers = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']
+  for (const server of servers) {
+    try {
+      const res = await fetch(server, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': 'SweetSocialSpace/1.0 (sweetsocialspace.com)',
+        },
+        body: 'data=' + encodeURIComponent(q),
+      })
+      if (!res.ok) continue
+      return await res.json()
+    } catch {}
+  }
+  return null
 }
 
 // The majors by name search, for places the map data forgot to tag.
@@ -140,68 +155,47 @@ export async function GET(req: NextRequest) {
   if (la != null && (isNaN(la) || la < -90 || la > 90)) la = null
   if (ln != null && (isNaN(ln) || ln < -180 || ln > 180)) ln = null
 
-  // Trust the ZIP over passed coordinates: if they disagree by more than
-  // 60 miles, the coordinates lose.
+  // The ZIP always wins: search around the ZIP center, period.
   if (zip && zip !== 'GLOBAL') {
     const g = await geocode(zip, city)
     if (g) {
-        la = g.la; ln = g.ln
+      la = g.la; ln = g.ln
     }
   }
-  if (la == null || ln == null) return NextResponse.json({ businesses: [] })
+  if (la == null || ln == null) return NextResponse.json({ businesses: [], center: null })
 
   // OpenStreetMap wants its search radius in meters, that's their rule:
   // 16000 = about 10 miles for the majors, 8000 = about 5 miles for the rest.
-  const full = `[out:json][timeout:25];(
+  // Majors get their own search so the cap on the rest can't cut them off.
+  const civicQ = `[out:json][timeout:25];(
     nwr["amenity"~"^(police|fire_station|library|community_centre)$"]["name"](around:16000,${la},${ln});
     nwr["office"="government"]["name"~"sheriff|police|fire",i](around:16000,${la},${ln});
+  );out center tags;`
+
+  const restQ = `[out:json][timeout:25];(
     nwr["amenity"~"^(restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:8000,${la},${ln});
     nwr["shop"~"^(supermarket|convenience|bakery|hairdresser|beauty)$"]["name"](around:8000,${la},${ln});
     nwr["leisure"="fitness_centre"]["name"](around:8000,${la},${ln});
   );out center tags 140;`
 
-  const simple = `[out:json][timeout:25];(
-    nwr["amenity"~"^(police|fire_station|library|community_centre)$"]["name"](around:16000,${la},${ln});
-    nwr["amenity"~"^(restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:8000,${la},${ln});
-    nwr["shop"~"^(supermarket|convenience|bakery|hairdresser|beauty)$"]["name"](around:8000,${la},${ln});
-    nwr["leisure"="fitness_centre"]["name"](around:8000,${la},${ln});
-  );out center tags 120;`
-
-  let found: any[] = []
-  const servers = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']
-  outer:
-  for (const q of [full, simple]) {
-    for (const server of servers) {
-      try {
-        const res = await fetch(server, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'User-Agent': 'SweetSocialSpace/1.0 (sweetsocialspace.com)',
-          },
-          body: 'data=' + encodeURIComponent(q),
-        })
-        if (!res.ok) continue
-        const json = await res.json()
-        const parsed = parse(json, la, ln)
-        if (parsed.length === 0) continue
-        found = parsed
-        break outer
-      } catch {}
+  const found: any[] = []
+  const names = new Set<string>()
+  const addAll = (list: any[]) => {
+    for (const b of list) {
+      const key = b.name.toLowerCase()
+      if (names.has(key)) continue
+      names.add(key)
+      found.push(b)
     }
   }
 
-  // Merge in the majors found by name, skipping anything already listed.
-  const civic = await civicByName(zip, city, la, ln)
-  const names = new Set(found.map(b => b.name.toLowerCase()))
-  for (const c of civic) {
-    if (!names.has(c.name.toLowerCase())) {
-      names.add(c.name.toLowerCase())
-      found.push(c)
-    }
-  }
+  const civicJson = await overpass(civicQ)
+  if (civicJson) addAll(parse(civicJson, la, ln))
 
-  if (found.length === 0) return NextResponse.json({ businesses: [] })
+  const restJson = await overpass(restQ)
+  if (restJson) addAll(parse(restJson, la, ln))
+
+  addAll(await civicByName(zip, city, la, ln))
 
   found.sort((a, b) => {
     const ca = CIVIC.indexOf(a.category), cb = CIVIC.indexOf(b.category)
@@ -211,7 +205,7 @@ export async function GET(req: NextRequest) {
   })
   const businesses = found.slice(0, 40).map(({ _dist, ...rest }) => rest)
   return NextResponse.json(
-    { businesses },
+    { businesses, center: { lat: la, lng: ln, zip } },
     { headers: { 'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400' } }
   )
 }
