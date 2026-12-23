@@ -9,6 +9,14 @@ const OSM_CATS: Record<string, string> = {
 }
 const CIVIC = ['police', 'fire', 'library', 'community']
 
+function distKm(aLa: number, aLn: number, bLa: number, bLn: number) {
+  const R = 6371
+  const dLa = (bLa - aLa) * Math.PI / 180
+  const dLn = (bLn - aLn) * Math.PI / 180
+  const s = Math.sin(dLa / 2) ** 2 + Math.cos(aLa * Math.PI / 180) * Math.cos(bLa * Math.PI / 180) * Math.sin(dLn / 2) ** 2
+  return 2 * R * Math.asin(Math.sqrt(s))
+}
+
 async function geocode(zip: string, city: string) {
   try {
     const res = await fetch(`https://api.zippopotam.us/us/${encodeURIComponent(zip)}`)
@@ -36,12 +44,19 @@ export async function GET(req: NextRequest) {
   const city = sp.get('city') || ''
   let la = sp.get('lat') ? Number(sp.get('lat')) : null
   let ln = sp.get('lng') ? Number(sp.get('lng')) : null
+  if (la != null && (isNaN(la) || la < -90 || la > 90)) la = null
+  if (ln != null && (isNaN(ln) || ln < -180 || ln > 180)) ln = null
 
-  if (la == null || ln == null || isNaN(la) || isNaN(ln)) {
-    const g = zip ? await geocode(zip, city) : null
-    if (!g) return NextResponse.json({ businesses: [] })
-    la = g.la; ln = g.ln
+  // Trust the ZIP over passed coordinates: if they disagree, coordinates lose.
+  if (zip && zip !== 'GLOBAL') {
+    const g = await geocode(zip, city)
+    if (g) {
+      if (la == null || ln == null || distKm(la, ln, g.la, g.ln) > 100) {
+        la = g.la; ln = g.ln
+      }
+    }
   }
+  if (la == null || ln == null) return NextResponse.json({ businesses: [] })
 
   const q = `[out:json][timeout:25];(
     nwr["amenity"~"^(police|fire_station|library|community_centre)$"]["name"](around:16000,${la},${ln});
@@ -76,17 +91,20 @@ export async function GET(req: NextRequest) {
           [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' '),
           t['addr:city'], t['addr:state'], t['addr:postcode'],
         ].filter(Boolean).join(', ')
+        const eLa = el.lat ?? el.center?.lat ?? null
+        const eLn = el.lon ?? el.center?.lon ?? null
         out.push({
           id: `osm-${el.type}-${el.id}`,
           name: t.name,
           category: cat,
-          latitude: el.lat ?? el.center?.lat ?? null,
-          longitude: el.lon ?? el.center?.lon ?? null,
+          latitude: eLa,
+          longitude: eLn,
           address: address || null,
           phone: t.phone || t['contact:phone'] || null,
           website: t.website || t['contact:website'] || null,
           hours: t.opening_hours || null,
           description: t.description || null,
+          _dist: eLa != null && eLn != null ? distKm(la, ln, eLa, eLn) : 999,
         })
       }
       if (out.length === 0) continue
@@ -94,10 +112,11 @@ export async function GET(req: NextRequest) {
         const ca = CIVIC.indexOf(a.category), cb = CIVIC.indexOf(b.category)
         const ra = ca === -1 ? 99 : ca, rb = cb === -1 ? 99 : cb
         if (ra !== rb) return ra - rb
-        return a.name.localeCompare(b.name)
+        return a._dist - b._dist
       })
+      const businesses = out.slice(0, 40).map(({ _dist, ...rest }) => rest)
       return NextResponse.json(
-        { businesses: out.slice(0, 40) },
+        { businesses },
         { headers: { 'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400' } }
       )
     } catch {}
