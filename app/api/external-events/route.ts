@@ -24,16 +24,21 @@ export async function GET(req: Request) {
           const performers = (e.performers || []).map((p: any) => p.name).filter(Boolean)
           const genres = (e.performers || []).flatMap((p: any) => (p.genres || []).map((g: any) => g.name)).filter(Boolean)
           const parts: string[] = []
-          if (performers.length) parts.push(performers.join(', '))
+          const extraPerformers = performers.filter((p: string) => !e.title?.toLowerCase().includes(p.toLowerCase()))
+          if (extraPerformers.length) parts.push(extraPerformers.join(', '))
           if (genres.length) parts.push(Array.from(new Set(genres)).join(' · '))
           if (e.stats?.lowest_price) parts.push(`Tickets from $${e.stats.lowest_price}`)
           if (e.stats?.listing_count) parts.push(`${e.stats.listing_count} listings`)
+          const v = e.venue || {}
+          const address = v.extended_address && v.city && v.extended_address.toLowerCase().includes(v.city.toLowerCase())
+            ? [v.address, v.extended_address].filter(Boolean).join(', ')
+            : [v.address, v.extended_address, v.city, v.state, v.postal_code].filter(Boolean).join(', ')
           events.push({
             id: `sg-${e.id}`,
             title: e.title,
             type: e.type?.replace(/_/g, ' ') || 'Event',
-            venue: e.venue?.name || '',
-            address: [e.venue?.address, e.venue?.extended_address, e.venue?.city, e.venue?.state, e.venue?.postal_code].filter(Boolean).join(', '),
+            venue: v.name || '',
+            address,
             date: dt && !isNaN(dt.getTime()) ? dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '',
             time: dt && !isNaN(dt.getTime()) ? dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '',
             url: e.url || '',
