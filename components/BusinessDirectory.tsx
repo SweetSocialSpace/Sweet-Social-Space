@@ -129,7 +129,7 @@ function tCat(raw: string | null, lang: string): string {
   return raw // keep original name if not a known category
 }
 
-type Biz = { id: string; name: string; category: string | null; latitude?: number | null; longitude?: number | null; address?: string | null; phone?: string | null; website?: string | null; hours?: string | null; description?: string | null; verified?: boolean | null }
+type Biz = { id: string; name: string; category: string | null; latitude?: number | null; longitude?: number | null; address?: string | null; phone?: string | null; website?: string | null; hours?: string | null; description?: string | null; verified?: boolean | null; distance?: number | null }
 
 export function BusinessDirectory(){
   const { zip, city, lat, lng } = useLocation() as any
@@ -234,7 +234,9 @@ export function BusinessDirectory(){
                     <span className="truncate font-bold text-white/90">{b.name}{b.verified ? ' ✓' : ''}</span>
                     {cat && <span className="text-white/40 shrink-0">{cat}</span>}
                   </div>
-                  {b.address && <p className="text-white/40 mt-1 truncate">📍 {b.address}</p>}
+                  {(b.address || b.distance != null) && (
+                    <p className="text-white/40 mt-1 truncate">📍 {b.address || ''}{b.distance != null ? `${b.address ? ' • ' : ''}${b.distance} mi` : ''}</p>
+                  )}
                 </div>
               )
             })}
@@ -278,7 +280,9 @@ export function BusinessDirectory(){
                           <div className="text-white font-black text-sm leading-snug">{b.name}{b.verified ? ' ✓' : ''}</div>
                           {cat && <div className="text-emerald-300 text-xs font-bold shrink-0">{cat}</div>}
                         </div>
-                        {b.address && <div className="text-white/70 text-xs mt-2">📍 {b.address}</div>}
+                        {(b.address || b.distance != null) && (
+                          <div className="text-white/70 text-xs mt-2">📍 {b.address || ''}{b.distance != null ? `${b.address ? ' • ' : ''}${b.distance} mi` : ''}</div>
+                        )}
                         {b.hours && <div className="text-white/60 text-xs mt-1">🕒 {b.hours}</div>}
                         {b.phone && <div className="text-white/60 text-xs mt-1">📞 {b.phone}</div>}
                         {b.description && <div className="text-white/80 text-sm mt-2 leading-relaxed">{b.description}</div>}
