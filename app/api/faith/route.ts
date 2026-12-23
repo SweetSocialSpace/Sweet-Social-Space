@@ -438,14 +438,26 @@ export async function GET(req: Request) {
     const transMap = DICT[lang] || DICT.en
     const translatedText = transMap?.[rawText] || rawText
 
-    return Response.json({ 
-      text: translatedText, 
+       const m = ref.match(/^(.+?)\s+(\d+):(\d+)(?:-(\d+))?/)
+    const book = m?.[1] || null
+    const chapter = m ? Number(m[2]) : null
+    const verseNum = m ? Number(m[3]) : null
+
+    return Response.json({
+      text: translatedText,
       original_text: rawText,
-      reference: ref, 
+      reference: ref,
+      book,
+      chapter,
+      verse: verseNum,
       lang,
       translated: !!transMap?.[rawText],
+      version: verse?.version || verse?.verse?.version || null,
+      source: 'OurManna',
+      date: new Date().toISOString().slice(0, 10),
+      readUrl: `https://www.biblegateway.com/passage/?search=${encodeURIComponent(ref)}`,
       wholeBible: true
-    })
+    }) 
   } catch {
     const FALLBACKS: Record<string, {text:string, ref:string}> = {
       en: { text:"The Lord is near to the brokenhearted.", ref:"Psalm 34:18" },
@@ -503,6 +515,6 @@ export async function GET(req: Request) {
       my: { text:"ထာဝရဘုရားသည် စိတ်ကြေကွဲသူတို့နှင့် နီးတော်မူ၏။", ref:"ဆာလံ 34:18" },
     }
     const fb = FALLBACKS[lang] || FALLBACKS.en
-    return Response.json({ text: fb.text, reference: fb.ref, lang, fallback: true, wholeBible: false })
+       return Response.json({ text: fb.text, original_text: FALLBACKS.en.text, reference: fb.ref, book: 'Psalm', chapter: 34, verse: 18, lang, translated: lang !== 'en', source: 'Fallback', date: new Date().toISOString().slice(0, 10), readUrl: 'https://www.biblegateway.com/passage/?search=Psalm%2034%3A18', fallback: true, wholeBible: false })
   }
 }
