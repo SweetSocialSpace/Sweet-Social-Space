@@ -4,14 +4,27 @@ import { EgressClient, EncodedFileOutput, EncodedFileType } from 'livekit-server
 export async function POST(req: NextRequest) {
   try {
     const { roomName } = await req.json()
-    if (!process.env.LIVEKIT_API_KEY ||!process.env.LIVEKIT_API_SECRET ||!process.env.LIVEKIT_URL) {
+
+    if (!roomName) {
+      return NextResponse.json({ egressId: null, error: 'roomName required' }, { status: 400 })
+    }
+
+    if (!process.env.LIVEKIT_API_KEY || !process.env.LIVEKIT_API_SECRET || !process.env.LIVEKIT_URL) {
       return NextResponse.json({ egressId: null, message: 'LiveKit not configured' })
     }
-    const egressClient = new EgressClient(process.env.LIVEKIT_URL, process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET)
+
+    const egressClient = new EgressClient(
+      process.env.LIVEKIT_URL,
+      process.env.LIVEKIT_API_KEY,
+      process.env.LIVEKIT_API_SECRET
+    )
+
+    const startedAt = new Date().toISOString()
+    const filepath = `videos/${roomName}-${Date.now()}.mp4`
 
     const fileOutput = new EncodedFileOutput({
       fileType: EncodedFileType.MP4,
-      filepath: `videos/${roomName}.mp4`,
+      filepath,
       output: {
         case: 's3',
         value: {
@@ -25,8 +38,17 @@ export async function POST(req: NextRequest) {
       } as any
     })
 
-    const info = await egressClient.startRoomCompositeEgress(roomName, { fileOutputs: [fileOutput] } as any)
-    return NextResponse.json({ egressId: info.egressId })
+    const info: any = await egressClient.startRoomCompositeEgress(roomName, { fileOutputs: [fileOutput] } as any)
+
+    return NextResponse.json({
+      egressId: info.egressId,
+      roomName: info.roomName || roomName,
+      status: info.status ?? null,
+      startedAt,
+      filepath,
+      fileType: 'MP4',
+      bucket: process.env.S3_BUCKET || 'videos',
+    })
   } catch (err: any) {
     console.log('Egress start error', err.message)
     return NextResponse.json({ egressId: null, error: err.message })
