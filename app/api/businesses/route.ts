@@ -189,7 +189,7 @@ export async function GET(req: NextRequest) {
     nwr["amenity"~"^(restaurant|cafe|fast_food|pharmacy|bank|fuel|marketplace)$"]["name"](around:8000,${la},${ln});
     nwr["shop"~"^(supermarket|convenience|bakery|hairdresser|beauty)$"]["name"](around:8000,${la},${ln});
     nwr["leisure"="fitness_centre"]["name"](around:8000,${la},${ln});
-  );out center tags 140;`
+  );out center tags 600;`
 
   const found: any[] = []
   const names = new Set<string>()
@@ -216,9 +216,13 @@ export async function GET(req: NextRequest) {
     return a._dist - b._dist
   })
 
-  // Guaranteed slots per major category, so fire stations can't crowd
-  // out the police (or the other way around) in any ZIP.
-  const slots: Record<string, number> = { police: 5, fire: 5, library: 3, community: 2 }
+  // Guaranteed slots per category, so no category crowds out another
+  // in any ZIP. Majors first, then the regular businesses.
+  const slots: Record<string, number> = {
+    police: 5, fire: 5, library: 3, community: 2,
+    restaurant: 6, grocery: 5, bank: 4, pharmacy: 3,
+    cafe: 3, gas: 2, salon: 2, gym: 2,
+  }
   const majors: any[] = []
   for (const cat of CIVIC) {
     majors.push(...found.filter(b => b.category === cat).slice(0, slots[cat]))
@@ -228,7 +232,11 @@ export async function GET(req: NextRequest) {
     if (ra !== rb) return ra - rb
     return a._dist - b._dist
   })
-  const others = found.filter(b => rank(b) === 3).slice(0, 25)
+  const others: any[] = []
+  for (const cat of ['restaurant', 'grocery', 'bank', 'pharmacy', 'cafe', 'gas', 'salon', 'gym']) {
+    others.push(...found.filter(b => b.category === cat).slice(0, slots[cat]))
+  }
+  others.sort((a, b) => a._dist - b._dist)
   const businesses = [...majors, ...others].map(({ _dist, ...rest }) => rest)
 
   // Never cache an answer with no majors: that means a search failed,
