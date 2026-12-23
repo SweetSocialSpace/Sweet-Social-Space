@@ -76,13 +76,59 @@ function parse(json: any, la: number, ln: number) {
       _dist: miles ?? 999,
     })
   }
-  out.sort((a, b) => {
-    const ca = CIVIC.indexOf(a.category), cb = CIVIC.indexOf(b.category)
-    const ra = ca === -1 ? 99 : ca, rb = cb === -1 ? 99 : cb
-    if (ra !== rb) return ra - rb
-    return a._dist - b._dist
-  })
-  return out.slice(0, 40).map(({ _dist, ...rest }) => rest)
+  return out
+}
+
+// The majors by name search, for places the map data forgot to tag.
+async function civicByName(zip: string, city: string, la: number, ln: number) {
+  const area = zip && zip !== 'GLOBAL' ? zip : city
+  if (!area) return []
+  const searches: [string, string][] = [
+    ['police department', 'police'],
+    ['sheriff', 'police'],
+    ['fire station', 'fire'],
+    ['library', 'library'],
+  ]
+  const out: any[] = []
+  for (const [term, cat] of searches) {
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&addressdetails=1&extratags=1&q=${encodeURIComponent(term + ' near ' + area)}`
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'SweetSocialSpace/1.0 (sweetsocialspace.com)' },
+      })
+      if (!res.ok) continue
+      const j = await res.json()
+      for (const r of j || []) {
+        const name = r.name || (r.display_name || '').split(',')[0]
+        if (!name) continue
+        const eLa = Number(r.lat), eLn = Number(r.lon)
+        if (isNaN(eLa) || isNaN(eLn)) continue
+        const miles = distMi(la, ln, eLa, eLn)
+        if (miles > 15) continue
+        const a = r.address || {}
+        const address = [
+          [a.house_number, a.road].filter(Boolean).join(' '),
+          a.city || a.town || a.village, a.state, a.postcode,
+        ].filter(Boolean).join(', ')
+        const ex = r.extratags || {}
+        out.push({
+          id: `nom-${r.osm_type}-${r.osm_id}`,
+          name,
+          category: cat,
+          latitude: eLa,
+          longitude: eLn,
+          address: address || null,
+          phone: ex.phone || ex['contact:phone'] || null,
+          website: ex.website || ex['contact:website'] || null,
+          hours: ex.opening_hours || null,
+          description: null,
+          distance: Math.round(miles * 10) / 10,
+          _dist: miles,
+        })
+      }
+    } catch {}
+  }
+  return out
 }
 
 export async function GET(req: NextRequest) {
@@ -123,7 +169,9 @@ export async function GET(req: NextRequest) {
     nwr["leisure"="fitness_centre"]["name"](around:8000,${la},${ln});
   );out center tags 120;`
 
+  let found: any[] = []
   const servers = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']
+  outer:
   for (const q of [full, simple]) {
     for (const server of servers) {
       try {
@@ -137,14 +185,35 @@ export async function GET(req: NextRequest) {
         })
         if (!res.ok) continue
         const json = await res.json()
-        const businesses = parse(json, la, ln)
-        if (businesses.length === 0) continue
-        return NextResponse.json(
-          { businesses },
-          { headers: { 'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400' } }
-        )
+        const parsed = parse(json, la, ln)
+        if (parsed.length === 0) continue
+        found = parsed
+        break outer
       } catch {}
     }
   }
-  return NextResponse.json({ businesses: [] })
+
+  // Merge in the majors found by name, skipping anything already listed.
+  const civic = await civicByName(zip, city, la, ln)
+  const names = new Set(found.map(b => b.name.toLowerCase()))
+  for (const c of civic) {
+    if (!names.has(c.name.toLowerCase())) {
+      names.add(c.name.toLowerCase())
+      found.push(c)
+    }
+  }
+
+  if (found.length === 0) return NextResponse.json({ businesses: [] })
+
+  found.sort((a, b) => {
+    const ca = CIVIC.indexOf(a.category), cb = CIVIC.indexOf(b.category)
+    const ra = ca === -1 ? 99 : ca, rb = cb === -1 ? 99 : cb
+    if (ra !== rb) return ra - rb
+    return a._dist - b._dist
+  })
+  const businesses = found.slice(0, 40).map(({ _dist, ...rest }) => rest)
+  return NextResponse.json(
+    { businesses },
+    { headers: { 'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400' } }
+  )
 }
