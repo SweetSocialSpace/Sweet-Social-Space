@@ -79,21 +79,91 @@ function getWeatherDescription(code: number | null, lang: string): string | null
 export async function GET(req: NextRequest) {
   const zip = req.nextUrl.searchParams.get('zip')
   const lang = (req.nextUrl.searchParams.get('lang') || 'en').toLowerCase().split('-')[0]
-  if (!zip || zip === 'GLOBAL') return NextResponse.json({ temp: null, city: null, description: null, lang })
+  if (!zip || zip === 'GLOBAL') return NextResponse.json({ temp: null, city: null, description: null, alerts: [], hourly: [], daily: [], lang })
 
   try {
     const geo = await fetch(`${req.nextUrl.origin}/api/zips?zip=${zip}`, { cache: 'no-store' }).then(r=>r.json()).catch(()=>null)
     const lat = geo?.lat || geo?.places?.[0]?.latitude
     const lon = geo?.lon || geo?.places?.[0]?.longitude
     const city = geo?.city || geo?.places?.[0]?.['place name']
-    if (!lat || !lon) return NextResponse.json({ temp: null, city: city || zip, description: null, lang })
-    const weather = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph`, { cache: 'no-store' }).then(r=>r.json()).catch(()=>null)
-    const temp = weather?.current?.temperature_2m ?? null
-    const humidity = weather?.current?.relative_humidity_2m ?? null
-    const weatherCode = weather?.current?.weather_code ?? null
-    const windSpeed = weather?.current?.wind_speed_10m ?? null
-    return NextResponse.json({ temp, humidity, windSpeed, city: city || zip, description: getWeatherDescription(weatherCode, lang), description_en: getWeatherDescription(weatherCode, 'en'), zip, lat, lon, lang, translated: true, source: 'postal+open-meteo+TRUE53' })
+    if (!lat || !lon) return NextResponse.json({ temp: null, city: city || zip, description: null, alerts: [], hourly: [], daily: [], lang })
+
+    const [weather, nws] = await Promise.all([
+      fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,precipitation_probability,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7`, { cache: 'no-store' }).then(r=>r.json()).catch(()=>null),
+      fetch(`https://api.weather.gov/alerts/active?point=${lat},${lon}`, {
+        cache: 'no-store',
+        headers: { 'User-Agent': 'SweetSocialSpace (weather alerts)', 'Accept': 'application/geo+json' },
+      }).then(r=>r.ok ? r.json() : null).catch(()=>null),
+    ])
+
+    const cur = weather?.current || {}
+    const temp = cur.temperature_2m ?? null
+    const humidity = cur.relative_humidity_2m ?? null
+    const weatherCode = cur.weather_code ?? null
+    const windSpeed = cur.wind_speed_10m ?? null
+    const description = getWeatherDescription(weatherCode, lang)
+
+    const alerts = (nws?.features || []).map((f: any) => {
+      const p = f.properties || {}
+      return {
+        id: p.id || f.id || null,
+        event: p.event || null,
+        headline: p.headline || null,
+        description: p.description || null,
+        instruction: p.instruction || null,
+        severity: p.severity || null,
+        urgency: p.urgency || null,
+        certainty: p.certainty || null,
+        areaDesc: p.areaDesc || null,
+        effective: p.effective || null,
+        onset: p.onset || null,
+        expires: p.expires || null,
+        ends: p.ends || null,
+        senderName: p.senderName || null,
+      }
+    })
+
+    const h = weather?.hourly || {}
+    const nowMs = Date.now()
+    const hourly = (h.time || [])
+      .map((time: string, i: number) => ({
+        time,
+        temp: h.temperature_2m?.[i] ?? null,
+        precipChance: h.precipitation_probability?.[i] ?? null,
+        description: getWeatherDescription(h.weather_code?.[i] ?? null, lang),
+      }))
+      .filter((x: any) => new Date(x.time).getTime() >= nowMs - 60*60*1000)
+      .slice(0, 24)
+
+    const dl = weather?.daily || {}
+    const daily = (dl.time || []).map((date: string, i: number) => ({
+      date,
+      high: dl.temperature_2m_max?.[i] ?? null,
+      low: dl.temperature_2m_min?.[i] ?? null,
+      precipChance: dl.precipitation_probability_max?.[i] ?? null,
+      sunrise: dl.sunrise?.[i] || null,
+      sunset: dl.sunset?.[i] || null,
+      description: getWeatherDescription(dl.weather_code?.[i] ?? null, lang),
+    }))
+
+    return NextResponse.json({
+      temp, humidity, windSpeed,
+      wind_speed: windSpeed,
+      windDirection: cur.wind_direction_10m ?? null,
+      windGusts: cur.wind_gusts_10m ?? null,
+      feels_like: cur.apparent_temperature ?? null,
+      apparentTemperature: cur.apparent_temperature ?? null,
+      precipitation: cur.precipitation ?? null,
+      pressure: cur.surface_pressure ?? null,
+      isDay: cur.is_day ?? null,
+      condition: description,
+      city: city || zip,
+      description,
+      description_en: getWeatherDescription(weatherCode, 'en'),
+      alerts, hourly, daily,
+      zip, lat, lon, lang, translated: true, source: 'postal+open-meteo+nws+TRUE53'
+    })
   } catch (error) {
-    return NextResponse.json({ temp: null, city: zip, description: null, lang }, { status: 200 })
+    return NextResponse.json({ temp: null, city: zip, description: null, alerts: [], hourly: [], daily: [], lang }, { status: 200 })
   }
 }
