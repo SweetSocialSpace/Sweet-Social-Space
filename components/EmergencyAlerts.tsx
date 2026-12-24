@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useLocation } from '@/lib/location-context'
 import { useLocationScope } from '@/hooks/useLocationScope'
@@ -109,14 +109,16 @@ export function EmergencyAlerts() {
     }catch(e){ try { console.log(e) } catch {}; setStatus('clear') }
   }
 
-  useEffect(()=>{
+    useEffect(()=>{
     if (!globalZip) return
     setZip(globalZip)
     load()
     const id = setInterval(()=>{ try { load() } catch {} }, 5*60*1000)
     return ()=>{ try { clearInterval(id) } catch {} }
-  },[globalZip, filter])
-
+    // Primitive values only, not the whole filter object.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[globalZip, filter.scope, filter.lat, filter.lng])
+  
   useEffect(()=>{
     if(!showDetail) return
     const prev = document.body.style.overflow
