@@ -144,6 +144,8 @@ export function BusinessDirectory(){
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [showDetail, setShowDetail] = useState(false)
   const [catFilter, setCatFilter] = useState<string | null>(null)
+  // Clickable radius inside the pop-up, starts from the platform selector.
+  const [radiusMi, setRadiusMi] = useState<number>({ '5mi': 5, '10mi': 10, '15mi': 15, '20mi': 20 }[scope] || 10)
 
   useEffect(()=>{
     if(!showDetail) return
@@ -169,8 +171,7 @@ export function BusinessDirectory(){
           const supabase = createClient() as any
           let data: any[] = []
           if (la != null && ln != null) {
-            const radiusMiles = { '5mi': 5, '10mi': 10, '15mi': 15, '20mi': 20 }[scope] || 10
-            const bbox = bboxForRadius(Number(la), Number(ln), radiusMiles)
+            const bbox = bboxForRadius(Number(la), Number(ln), radiusMi)
             const { data: bizData } = await supabase.from('businesses').select('*').gte('latitude', bbox.minLat).lte('latitude', bbox.maxLat).gte('longitude', bbox.minLng).lte('longitude', bbox.maxLng).order('verified',{ascending:false}).limit(40)
             if (bizData) data = applyScope(bizData, { ...filter, lat: Number(la), lng: Number(ln) })
           } else {
@@ -180,8 +181,9 @@ export function BusinessDirectory(){
           if (mounted && data.length > 0) { setBiz(data); return }
         } catch {}
         const params = new URLSearchParams({ zip: String(zip), city: city || '' })
+        params.set('radius', String(radiusMi))
         if (la != null && ln != null) { params.set('lat', String(la)); params.set('lng', String(ln)) }
-       const res = await fetch(`/api/businesses?${params.toString()}&t=${Date.now()}`)
+        const res = await fetch(`/api/businesses?${params.toString()}&t=${Date.now()}`)
         if (res.ok) {
           const j = await res.json()
           if (mounted) setBiz(j.businesses || [])
@@ -196,7 +198,7 @@ export function BusinessDirectory(){
     load()
     const id = setInterval(()=>{ if(mounted) { try { load() } catch {} } }, 20*60*1000)
     return ()=>{ mounted = false; try { clearInterval(id) } catch {} }
-  },[zip, city, lat, lng, scope, flat, flng])
+  },[zip, city, lat, lng, scope, flat, flng, radiusMi])
 
   const displayArea = zip === 'GLOBAL' || !zip ? (city || 'your area') : zip
   const cats = Array.from(new Set(biz.map(b => tCat(b.category, language) || b.category || '').filter(Boolean)))
@@ -219,7 +221,7 @@ export function BusinessDirectory(){
       <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white" style={{ pointerEvents:'auto' }}>
         <p className="font-bold cursor-pointer" onClick={()=>open(biz[0]?.id || null)}>{d.title}{biz.length>0 ? ` (${biz.length})` : ''}</p>
         <p className="text-xs text-white/50 mt-1 cursor-pointer" onClick={()=>open(biz[0]?.id || null)}>
-          {d.near.replace('{area}', displayArea)}{city && zip !== 'GLOBAL' ? ` • ${city}` : ''}
+          {d.near.replace('{area}', displayArea)}{city && zip !== 'GLOBAL' ? ` • ${city}` : ''} • {radiusMi} mi
         </p>
 
         {loading ? <p className="text-sm mt-3 text-white/60">{d.loading}</p>
@@ -255,6 +257,17 @@ export function BusinessDirectory(){
                 </div>
                 <button onClick={()=>setShowDetail(false)} className="bg-white/10 text-white w-8 h-8 rounded-full font-black leading-none shrink-0">×</button>
               </div>
+
+              <div className="flex gap-1.5 mt-3">
+                {[5, 10, 15, 20].map(r=>(
+                  <button key={r} onClick={()=>setRadiusMi(r)}
+                    className={radiusMi === r ? 'flex-1 bg-emerald-400 text-black text-xs font-black px-2.5 py-1.5 rounded-full' : 'flex-1 bg-white/10 text-white text-xs font-black px-2.5 py-1.5 rounded-full'}>
+                    {r} mi
+                  </button>
+                ))}
+              </div>
+              {loading && <div className="text-white/50 text-xs mt-2">{d.loading}</div>}
+
               {cats.length > 1 && (
                 <div className="flex flex-wrap gap-1.5 mt-3">
                   <button onClick={()=>setCatFilter(null)} className={!catFilter ? 'bg-white text-black text-xs font-black px-2.5 py-1 rounded-full' : 'bg-white/10 text-white text-xs font-black px-2.5 py-1 rounded-full'}>All</button>
