@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useLocation } from '@/lib/location-context'
 import { useLanguage } from '@/lib/language-context'
 
@@ -65,8 +66,7 @@ export default function AIMayor() {
   const dict = D[language] || D.en
   const effCity = city || zip || 'LOCAL'
   const [parts, setParts] = useState<any>(null)
-  const [open, setOpen] = useState<string | null>(null)
-  const toggle = (k: string) => setOpen(open === k ? null : k)
+  const [showDetail, setShowDetail] = useState(false)
 
   useEffect(() => {
     const run = async () => {
@@ -74,13 +74,13 @@ export default function AIMayor() {
       let g = dict.gm
       if (h >= 12 && h < 17) g = dict.ga
       else if (h >= 17 && h < 21) g = dict.ge
-      else if (h >= 21) g = dict.gn
-      const w = await fetch(`/api/weather?zip=${effCity}`).then(r=>r.json()).catch(()=>({temp:65}))
-      const tt = w?.temp? Math.round(w.temp) : 65
-      const tempStr = tt >= 85? dict.hot.replace('{T}', String(tt)) : dict.mild.replace('{T}', String(tt))
+      else if (h >= 21 || h < 5) g = dict.gn
+      const w = await fetch(`/api/weather?zip=${zip || effCity}`).then(r=>r.json()).catch(()=>({temp:65}))
+      const tt = w?.temp ? Math.round(w.temp) : 65
+      const tempStr = tt >= 85 ? dict.hot.replace('{T}', String(tt)) : dict.mild.replace('{T}', String(tt))
       const date = new Date().toLocaleDateString(language, { weekday: 'long', day: 'numeric', month: 'short' })
       setParts({
-        greeting: `${g} ${effCity}`,
+        greeting: `${g}, ${effCity}`,
         weather: tempStr,
         temp: tt,
         desc: w?.description || w?.weather?.[0]?.main || '',
@@ -90,51 +90,103 @@ export default function AIMayor() {
       })
     }
     run()
-  }, [effCity, language, dict])
+  }, [effCity, zip, language, dict])
+
+  useEffect(()=>{
+    if(!showDetail) return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return ()=>{ document.body.style.overflow = prev }
+  },[showDetail])
+
+  // Tap a button, words land in the center post box, cursor ready.
+  const startPost = (category: string, text: string) => {
+    window.dispatchEvent(new CustomEvent('sss:compose', { detail: { category, text } }))
+    const box = document.querySelector<HTMLTextAreaElement>('textarea')
+    if (box) {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set
+      setter?.call(box, text)
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setTimeout(()=>{ box.focus(); box.setSelectionRange(text.length, text.length) }, 350)
+    }
+  }
+
+  const actions = [
+    { icon:'👋', label:'Say hi',        cat:'Community', text:`Hi neighbors! I'm near ` },
+    { icon:'🙋', label:'I need help',   cat:'Need',      text:`Hi neighbors, I need help with ` },
+    { icon:'🤝', label:'I can help',    cat:'Offer',     text:`Hi neighbors, I can help with ` },
+    { icon:'🐾', label:'Lost pet',      cat:'Lost Pet',  text:`Lost pet near ` },
+    { icon:'🎉', label:'Local event',   cat:'Event',     text:`Happening near ${effCity}: ` },
+    { icon:'🛒', label:'For sale / Free', cat:'Marketplace', text:`For sale near ${effCity}: ` },
+  ]
 
   if (!parts) return (
     <div className="bg-gradient-to-r from-purple-600/20 to-blue-600/20 rounded-2xl p-4 border border-white/10">
       <div className="text-purple-300 font-black text-xs">{dict.t} • LIVE • {effCity.toUpperCase()}</div>
-      <div className="text-white text-sm mt-1 leading-relaxed">...</div>
+      <div className="text-white text-sm mt-1">...</div>
     </div>
   )
 
   return (
-    <div className="bg-gradient-to-r from-purple-600/20 to-blue-600/20 rounded-2xl p-4 border border-white/10">
-      <button onClick={() => toggle('all')} className="w-full text-left text-purple-300 font-black text-xs">
-        {dict.t} • LIVE • {effCity.toUpperCase()} {open === 'all' ? '▴' : '▾'}
-      </button>
+    <>
+      <div className="bg-gradient-to-br from-purple-600/25 via-blue-600/15 to-transparent rounded-2xl p-5 border border-white/10" style={{ pointerEvents:'auto' }}>
+        <div className="flex items-center justify-between">
+          <div className="text-purple-300 font-black text-xs tracking-widest">🏛 {dict.t} • LIVE</div>
+          <button onClick={()=>setShowDetail(true)} className="text-white/40 hover:text-white text-xs font-black">ⓘ</button>
+        </div>
 
-      <div className="text-white text-sm mt-1 leading-relaxed">
-        <button onClick={() => toggle('greeting')} className="hover:text-purple-300">{parts.greeting}</button>
-        {' • '}
-        <button onClick={() => toggle('weather')} className="hover:text-purple-300">{parts.weather}</button>
-        {' • '}
-        <button onClick={() => toggle('first')} className="hover:text-purple-300">{parts.first}</button>
-        {' • '}
-        <button onClick={() => toggle('date')} className="hover:text-purple-300">📅 {parts.date}</button>
-        {' • '}
-        <button onClick={() => toggle('watch')} className="hover:text-purple-300">{parts.watch}</button>
+        <div className="text-white font-black text-xl mt-2 leading-tight">{parts.greeting} 👋</div>
+        <div className="text-white/70 text-sm mt-1">This is your private block{zip ? ` • ${zip}` : ''}. People near you, not the whole internet.</div>
+
+        <div className="flex flex-wrap gap-2 mt-3">
+          <span className="bg-white/10 text-white/80 text-xs font-bold px-2.5 py-1 rounded-full">🌡 {parts.weather}{parts.desc ? ` • ${parts.desc}` : ''}</span>
+          <span className="bg-white/10 text-white/80 text-xs font-bold px-2.5 py-1 rounded-full">📅 {parts.date}</span>
+          <span className="bg-white/10 text-white/80 text-xs font-bold px-2.5 py-1 rounded-full">👀 {parts.watch}</span>
+        </div>
+
+        <div className="text-white font-black text-sm mt-4">Tap one to start:</div>
+        <div className="grid grid-cols-3 gap-2 mt-2">
+          {actions.map(a=>(
+            <button key={a.label} onClick={()=>startPost(a.cat, a.text)}
+              className="bg-white/10 hover:bg-purple-500/40 border border-white/15 hover:border-purple-300/50 text-white text-xs font-black rounded-xl px-2 py-3 transition active:scale-95">
+              <span className="block text-lg leading-none mb-1">{a.icon}</span>{a.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="text-white/50 text-xs mt-3">No exact address needed, just your cross streets. Faith welcome. Respect required.</div>
+        <div className="text-purple-200 font-black text-xs mt-1">Speak Freely. Love Your Neighbor.</div>
       </div>
 
-      {open === 'all' && (
-        <div className="text-white/80 text-xs mt-3 space-y-1">
-          <div>📍 {effCity}{zip ? ` • ${zip}` : ''}</div>
-          <div>🌡 {parts.weather}{parts.desc ? ` • ${parts.desc}` : ''}</div>
-          <div>📅 {parts.date}</div>
-          <div>👀 {parts.watch}</div>
-        </div>
+      {showDetail && createPortal(
+        <div className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" style={{ pointerEvents:'auto' }} onClick={()=>setShowDetail(false)}>
+          <div className="bg-gradient-to-br from-purple-950 via-zinc-900 to-black border border-white/15 rounded-2xl w-full max-w-md shadow-2xl flex flex-col" style={{ pointerEvents:'auto', height:'85vh', maxHeight:'85vh' }} onClick={e=>e.stopPropagation()}>
+            <div className="p-5 pb-3 shrink-0">
+              <div className="flex items-start justify-between">
+                <div>
+                  <div className="text-xs font-black tracking-widest text-purple-300">🏛 {dict.t} • LIVE</div>
+                  <div className="text-white font-black text-lg mt-1">{parts.greeting}</div>
+                </div>
+                <button onClick={()=>setShowDetail(false)} className="bg-white/10 text-white w-8 h-8 rounded-full font-black leading-none shrink-0">×</button>
+              </div>
+            </div>
+            <div className="overflow-y-auto overscroll-contain px-5 flex-1 text-sm text-white/80 space-y-3" style={{ WebkitOverflowScrolling:'touch' } as any} onWheel={e=>e.stopPropagation()}>
+              <div>📍 {effCity}{zip ? ` • ${zip}` : ''} — this briefing is for your area.</div>
+              <div>🌡 {parts.temp}°F in {effCity}{parts.desc ? ` • ${parts.desc}` : ''}</div>
+              <div>📅 {new Date().toLocaleDateString(language, { weekday:'long', year:'numeric', month:'long', day:'numeric' })}</div>
+              <div>👀 {parts.watch} — weather, emergencies, and new posts near {effCity}.</div>
+              <div>✍ {parts.first} — tap a button on the Mayor card and your post is started for you.</div>
+              <div className="text-white/60">No exact address needed, just your cross streets. No robots. No shadowbans. Faith welcome. Respect required.</div>
+              <div className="text-purple-200 font-black">Speak Freely. Love Your Neighbor.</div>
+            </div>
+            <div className="p-5 pt-3 shrink-0">
+              <button onClick={()=>setShowDetail(false)} className="w-full bg-white text-black text-xs font-black px-3 py-2 rounded-full hover:bg-purple-300 transition">OK</button>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
-      {open === 'greeting' && <div className="text-white/80 text-xs mt-3">📍 {effCity}{zip ? ` • ${zip}` : ''} — this briefing is for your area.</div>}
-      {open === 'weather' && <div className="text-white/80 text-xs mt-3">🌡 {parts.temp}°F in {effCity}{parts.desc ? ` • ${parts.desc}` : ''}</div>}
-      {open === 'first' && <div className="text-white/80 text-xs mt-3">✍️ {parts.first} — tap the post box in the center to post first today.</div>}
-      {open === 'date' && <div className="text-white/80 text-xs mt-3">📅 {new Date().toLocaleDateString(language, { weekday:'long', year:'numeric', month:'long', day:'numeric' })}</div>}
-      {open === 'watch' && (
-        <div className="text-white/80 text-xs mt-3 space-y-1">
-          <div>👀 {parts.watch}</div>
-          <div>Weather, emergencies, and new posts near {effCity}.</div>
-        </div>
-      )}
-    </div>
+    </>
   )
 }
