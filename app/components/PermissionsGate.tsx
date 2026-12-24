@@ -64,8 +64,14 @@ export default function PermissionsGate() {
   const [locStatus, setLocStatus] = useState<'granted'|'denied'|'prompt'|'checking'>('checking')
   const [notifStatus, setNotifStatus] = useState<'granted'|'denied'|'prompt'|'checking'>('checking')
   const [show, setShow] = useState(false)
+  const [decided, setDecided] = useState(true)
 
   useEffect(() => {
+    // If they already answered this on signup (or skipped it before), never ask again
+    try {
+      setDecided(localStorage.getItem('sss_permissions_decided') === '1')
+    } catch { setDecided(false) }
+
     const check = async () => {
       try {
         if (navigator.permissions) {
@@ -86,15 +92,23 @@ export default function PermissionsGate() {
   }, [])
 
   useEffect(() => {
-    // Show gate if any permission not granted
+    if (decided) { setShow(false); return }
     if (locStatus === 'checking' || notifStatus === 'checking') return
-    if (locStatus!== 'granted' || notifStatus!== 'granted') setShow(true)
+    // Only show for people who have never been asked.
+    // ZIP already covers location, so this is an offer, not a wall.
+    if (locStatus !== 'granted' || notifStatus !== 'granted') setShow(true)
     else setShow(false)
-  }, [locStatus, notifStatus])
+  }, [locStatus, notifStatus, decided])
+
+  const markDecided = () => {
+    try { localStorage.setItem('sss_permissions_decided', '1') } catch {}
+    setDecided(true)
+    setShow(false)
+  }
 
   const requestLocation = () => {
     navigator.geolocation.getCurrentPosition(
-      () => { setLocStatus('granted'); setShow(notifStatus!== 'granted') },
+      () => setLocStatus('granted'),
       () => setLocStatus('denied'),
       { enableHighAccuracy: false, timeout: 10000 }
     )
@@ -120,10 +134,10 @@ export default function PermissionsGate() {
             <p className="text-white font-bold text-xs">{d.location}</p>
             <p className="text-white/60 text- mt-1 leading-tight">{d.locDesc}</p>
             <p className="text-amber-300 text- mt-1 font-bold">
-              {locStatus === 'granted'? d.granted : locStatus === 'denied'? d.denied : d.prompt}
+              {locStatus === 'granted' ? d.granted : locStatus === 'denied' ? d.denied : d.prompt}
             </p>
           </div>
-          {locStatus!== 'granted' && (
+          {locStatus !== 'granted' && (
             <button onClick={requestLocation} className="bg-white text-black text- font-black px-3 py-2 rounded-full hover:bg-white/90 shrink-0">
               {d.enableLoc}
             </button>
@@ -135,10 +149,10 @@ export default function PermissionsGate() {
             <p className="text-white font-bold text-xs">{d.notif}</p>
             <p className="text-white/60 text- mt-1 leading-tight">{d.notifDesc}</p>
             <p className="text-amber-300 text- mt-1 font-bold">
-              {notifStatus === 'granted'? d.granted : notifStatus === 'denied'? d.denied : d.prompt}
+              {notifStatus === 'granted' ? d.granted : notifStatus === 'denied' ? d.denied : d.prompt}
             </p>
           </div>
-          {notifStatus!== 'granted' && (
+          {notifStatus !== 'granted' && (
             <button onClick={requestNotif} className="bg-white text-black text- font-black px-3 py-2 rounded-full hover:bg-white/90 shrink-0">
               {d.enableNotif}
             </button>
@@ -153,7 +167,7 @@ export default function PermissionsGate() {
         <p className="text-white/60 text-">{d.why3}</p>
       </div>
 
-      <button onClick={() => setShow(false)} className="w-full bg-white/5 border border-white/10 text-white/50 text-xs py-2 rounded-xl hover:bg-white/10">
+      <button onClick={markDecided} className="w-full bg-white text-black text-xs font-black py-2.5 rounded-xl hover:bg-white/90">
         {d.skip}
       </button>
     </div>
