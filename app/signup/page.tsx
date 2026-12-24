@@ -28,16 +28,12 @@ export default function SignupPage() {
   const [awaitingEmail, setAwaitingEmail] = useState(false)
   const lookupTimer = useRef<any>(null)
 
-  // Permissions decided HERE on signup, not after login.
-  // Location: must tap Enable and answer the browser popup.
-  // Notifications: optional.
   const [locChoice, setLocChoice] = useState<'granted'|'denied'|null>(null)
   const [gps, setGps] = useState<{ lat: number; lon: number } | null>(null)
   const [notifChoice, setNotifChoice] = useState<'granted'|'denied'|null>(null)
 
   const touch = (k: string) => setTouched(t => ({ ...t, [k]: true }))
 
-  // If this browser already granted either permission, pre-fill it.
   useEffect(() => {
     try {
       if ('Notification' in window && Notification.permission === 'granted') setNotifChoice('granted')
@@ -62,7 +58,6 @@ export default function SignupPage() {
     if (!navigator.geolocation) { setLocChoice('denied'); return }
     navigator.geolocation.getCurrentPosition(
       pos => {
-        // Rounded to ~1 block. Exact position is never stored or shared.
         setGps({ lat: Math.round(pos.coords.latitude * 1000) / 1000, lon: Math.round(pos.coords.longitude * 1000) / 1000 })
         setLocChoice('granted')
       },
@@ -78,7 +73,6 @@ export default function SignupPage() {
     } catch { setNotifChoice('denied') }
   }
 
-  // AUTO-FILL city/state/country/coords from ZIP, anywhere in the world.
   const lookupZip = async (zipValue: string) => {
     const z = zipValue.trim()
     if (z.length < 3) { setZipStatus('idle'); return }
@@ -169,7 +163,6 @@ export default function SignupPage() {
         },
       })
       if (error) throw error
-      // Permissions were decided on signup. Never show the feed wall.
       try { localStorage.setItem('sss_permissions_decided', '1') } catch {}
       if (!data.session) {
         setAwaitingEmail(true)
@@ -187,11 +180,11 @@ export default function SignupPage() {
   }
 
   return (
-    <div className="min-h-screen w-full relative flex items-center justify-center px-6 py-10">
-      <div className="absolute inset-0 bg-cover bg-center bg-fixed" style={{ backgroundImage: `url('/golden_droplet_heart_wallpaper.jpg')` }} />
-      <div className="absolute inset-0 bg-black/50" />
-      <div className="relative z-10 max-w-7xl w-full grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] gap-10 items-center">
-        <div className="text-left">
+    <div className="min-h-screen w-full relative px-6 py-10">
+      <div className="fixed inset-0 bg-cover bg-center" style={{ backgroundImage: `url('/golden_droplet_heart_wallpaper.jpg')` }} />
+      <div className="fixed inset-0 bg-black/50" />
+      <div className="relative z-10 mx-auto w-full max-w-6xl grid grid-cols-1 lg:grid-cols-2 gap-10 items-start">
+        <div className="text-left max-w-xl pt-10">
           <h1 className="text-5xl font-black text-white leading-tight drop-shadow-xl">【entity-Facebook¦canonical_name=Facebook】 shows you the world.<br/>We show you your area.</h1>
           <p className="mt-6 text-lg text-white/90 font-semibold">Your neighbor has a free couch. Another needs a job. Someone nearby just posted an update.</p>
           <p className="mt-4 text-base text-white/70">Sweet Social Space is personalized to your area within {radius} miles of YOU — wherever you are in the world. Local feed, local focus.</p>
@@ -207,7 +200,7 @@ export default function SignupPage() {
           <p className="mt-6 text-sm font-bold text-white/50 tracking-widest uppercase">Speak Freely. Love Your Neighbor.</p>
         </div>
 
-        <div className="w-full bg-black/40 backdrop-blur-xl rounded-2xl border border-white/10 p-8 shadow-2xl">
+        <div className="w-full max-w-lg mx-auto bg-black/40 backdrop-blur-xl rounded-2xl border border-white/10 p-8 shadow-2xl">
           <h2 className="text-3xl font-black text-white text-center mb-4">Join Your Area</h2>
           <form onSubmit={handleSignup} className="space-y-3" noValidate>
             <div>
