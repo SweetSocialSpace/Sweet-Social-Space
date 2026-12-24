@@ -61,28 +61,82 @@ export default function WelcomePost() {
   const { zip, city } = useLocation()
   const { language } = useLanguage()
   const d = D[language] || D.en
-  const area = city &&!city.includes('Manado') &&!city.includes('Sulawesi')? city : (zip && zip!== 'GLOBAL'? zip : 'your block')
+  const area = city && !city.includes('Manado') && !city.includes('Sulawesi') ? city : (zip && zip !== 'GLOBAL' ? zip : 'your block')
   const areaLabel = area
 
+  // Tap a card, words land in the post box above, cursor ready.
+  const startPost = (category: string, text: string) => {
+    window.dispatchEvent(new CustomEvent('sss:compose', { detail: { category, text } }))
+    const box = document.querySelector<HTMLTextAreaElement>('textarea')
+    if (box) {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set
+      setter?.call(box, text)
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setTimeout(()=>{ box.focus(); box.setSelectionRange(text.length, text.length) }, 350)
+    }
+  }
+
+  // Card 3 presses the real "Use my location" button for them.
+  const useMyLocation = () => {
+    const btns = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+    const btn = btns.find(b => /use my location/i.test(b.textContent || ''))
+    if (btn) {
+      btn.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setTimeout(()=>btn.click(), 350)
+    }
+  }
+
+  const cards = [
+    { icon:'👋', text:d.s1, run:()=>startPost('Community', `Hi neighbors! I'm near `) },
+    { icon:'🤝', text:d.s2, run:()=>startPost('Need', `Hi neighbors, I need `) },
+    { icon:'📍', text:d.s3, run:useMyLocation },
+  ]
+
+  const chips = [
+    { icon:'🙋', label:'I need help',     run:()=>startPost('Need', `Hi neighbors, I need help with `) },
+    { icon:'💪', label:'I can help',      run:()=>startPost('Offer', `Hi neighbors, I can help with `) },
+    { icon:'🐾', label:'Lost pet',        run:()=>startPost('Lost Pet', `Lost pet near `) },
+    { icon:'🎉', label:'Local event',     run:()=>startPost('Event', `Happening near ${areaLabel}: `) },
+    { icon:'🛒', label:'For sale / Free', run:()=>startPost('Marketplace', `For sale near ${areaLabel}: `) },
+  ]
+
   return (
-    <div className="bg-white/[0.08] backdrop-blur-2xl rounded-2xl p-6 border border-white/15 shadow-2xl relative overflow-hidden">
+    <div className="bg-white/[0.08] backdrop-blur-2xl rounded-2xl p-6 border border-white/15 shadow-2xl relative overflow-hidden" style={{ pointerEvents:'auto' }}>
       <div className="absolute inset-0 bg-gradient-to-r from-amber-500/10 to-orange-500/10 pointer-events-none" />
       <div className="relative">
         <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-amber-300 to-orange-500 flex items-center justify-center font-black text-black shadow">AI</div>
+          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-amber-300 to-orange-500 flex items-center justify-center font-black text-black shadow shrink-0">AI</div>
           <div>
             <p className="font-black text-white/90 text-xs tracking-wide">{d.pinned}</p>
             <p className="text-xs font-bold text-white/50">{d.privateBlock.replace('{area}', areaLabel)}</p>
           </div>
         </div>
-        <h3 className="text-base font-black text-white leading-snug mb-2">{d.found}</h3>
+
+        <h3 className="text-lg font-black text-white leading-snug mb-1">{d.found}</h3>
         <p className="text-sm text-white/80 mb-4">{d.space.replace('{area}', areaLabel)}</p>
+
         <p className="font-black text-white text-sm mb-2">{d.ways}</p>
-        <ol className="list-decimal list-inside space-y-1 text-white/80 text-sm font-semibold mb-4">
-          <li>{d.s1}</li>
-          <li>{d.s2}</li>
-          <li>{d.s3}</li>
-        </ol>
+        <div className="space-y-2 mb-3">
+          {cards.map((c,i)=>(
+            <button key={i} onClick={c.run}
+              className="w-full flex items-center gap-3 text-left bg-white/10 hover:bg-amber-500/25 border border-white/15 hover:border-amber-300/50 rounded-xl px-4 py-3 transition active:scale-[0.99]">
+              <span className="text-xl leading-none shrink-0">{c.icon}</span>
+              <span className="text-white text-sm font-bold leading-snug flex-1">{c.text}</span>
+              <span className="text-amber-300 font-black shrink-0">›</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap gap-2 mb-4">
+          {chips.map(c=>(
+            <button key={c.label} onClick={c.run}
+              className="bg-white/10 hover:bg-amber-500/30 border border-white/15 hover:border-amber-300/50 text-white text-xs font-black rounded-full px-3 py-2 transition active:scale-95">
+              {c.icon} {c.label}
+            </button>
+          ))}
+        </div>
+
         <p className="text-xs font-bold text-white/40">{d.robots}</p>
         <p className="mt-3 font-black text-amber-300 tracking-widest text-xs">{d.speak}</p>
       </div>
