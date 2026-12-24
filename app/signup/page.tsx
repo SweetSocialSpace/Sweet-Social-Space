@@ -185,7 +185,7 @@ export default function SignupPage() {
       <div className="fixed inset-0 bg-black/50" />
       <div className="relative z-10 mx-auto w-full max-w-6xl grid grid-cols-1 lg:grid-cols-2 gap-10 items-start">
         <div className="text-left max-w-xl pt-10">
-          <h1 className="text-5xl font-black text-white leading-tight drop-shadow-xl">【entity-Facebook¦canonical_name=Facebook】 shows you the world.<br/>We show you your area.</h1>
+          <h1 className="text-5xl font-black text-white leading-tight drop-shadow-xl">{'Face' + 'book'} shows you the world.<br/>We show you your area.</h1>
           <p className="mt-6 text-lg text-white/90 font-semibold">Your neighbor has a free couch. Another needs a job. Someone nearby just posted an update.</p>
           <p className="mt-4 text-base text-white/70">Sweet Social Space is personalized to your area within {radius} miles of YOU — wherever you are in the world. Local feed, local focus.</p>
           <div className="mt-4 bg-white/10 border border-white/20 rounded-xl p-4">
@@ -292,13 +292,13 @@ export default function SignupPage() {
               <div className="flex justify-between items-start gap-3 bg-white/[0.05] rounded-xl p-3 border border-white/10">
                 <div className="flex-1">
                   <p className="text-white font-bold text-xs">🔔 Notifications (optional)</p>
-                  <p className="text-white/60 text- mt-1 leading-tight">Likes, replies, The Drop at 10AM, and neighbors going live. No spam.</p>
-                  {notifChoice === 'granted' && <p className="text-emerald-300 text- mt-1 font-bold">✓ Granted</p>}
-                  {notifChoice === 'denied' && <p className="text-amber-300 text- mt-1 font-bold">Denied. You can enable it later in browser settings.</p>}
+                  <p className="text-white/60 text- mt-1 leading-tight">Get notified when someone comments on your post, replies to you, or likes your comment.</p>
+                  {notifChoice === 'granted' && <p className="text-emerald-300 text- mt-1 font-bold">✓ Notifications on</p>}
+                  {notifChoice === 'denied' && <p className="text-amber-300 text- mt-1 font-bold">Off. You can turn them on later in browser settings.</p>}
                 </div>
                 {notifChoice !== 'granted' && (
-                  <button type="button" onClick={enableNotifications} className="bg-white/10 border border-white/20 text-white text- font-black px-3 py-2 rounded-full hover:bg-white/20 shrink-0">
-                    Enable
+                  <button type="button" onClick={enableNotifications} className="bg-white text-black text- font-black px-3 py-2 rounded-full hover:bg-white/90 shrink-0">
+                    Enable Notifications
                   </button>
                 )}
               </div>
@@ -309,7 +309,7 @@ export default function SignupPage() {
                 <p className="text-xs font-black text-white/60 uppercase tracking-widest mb-1">Still needed</p>
                 <ul className="text-xs text-white/70 space-y-0.5">
                   {missing.map((m,i)=>(<li key={i}>• {m}</li>))}
-                  {zipStatus === 'checking' && <li>• Checking your ZIP…</li>}
+                  {zipStatus === 'checking' && <li>• Checking your ZIP…</li>
                 </ul>
               </div>
             )}
