@@ -5,6 +5,7 @@ import { useLocation } from '@/lib/location-context'
 import { useLocationScope } from '@/hooks/useLocationScope'
 import { applyScope, bboxForRadius } from '@/lib/location-scope'
 import { useLanguage } from '@/lib/language-context'
+import { createPortal } from 'react-dom'
 
 type Alert = { id: string; message?: string; event?: string; title?: string; body?: string; type?: string; icon?: string; latitude?: number | null; longitude?: number | null; magnitude?: number | null; place?: string | null; time?: string | null; depthKm?: number | null; distanceMiles?: number | null; felt?: number | null; tsunami?: boolean; alertLevel?: string | null; status?: string | null; url?: string | null }
 
@@ -64,6 +65,12 @@ const D: Record<string, any> = {
   my: { loading:"အရေးပေါ် • တည်နေရာတင်နေသည်...", near:"အရေးပေါ် • {zip} အနီး", scanning:"NOAA, OpenWeather, USGS စကင်ဖတ်နေသည်...", allClear:"{zip} တွင် အားလုံးရှင်းလင်းသည် • တက်ကြွသောသတိပေးချက်မရှိပါ", refresh:"အလိုအလျောက်ပြန်လည်ဆန်းသစ်မှု 5မိ • ရာသီဥတုနှင့် လုံခြုံရေး API" },
 }
 
+// USGS writes places like "13 km SE of Sunol" — show miles in the US.
+function miText(s?: string | null) {
+  if (!s) return s
+  return s.replace(/(\d+(?:\.\d+)?)\s*km\b/gi, (_m, n) => `${Math.round(Number(n) * 0.621371)} mi`)
+}
+
 export function EmergencyAlerts() {
   const { zip: globalZip } = useLocation()
   const { filter } = useLocationScope()
@@ -73,8 +80,8 @@ export function EmergencyAlerts() {
   const [status, setStatus] = useState<'checking'|'clear'|'alert'>('checking')
   const [zip, setZip] = useState('')
   const [lastChecked, setLastChecked] = useState('')
-  const [open, setOpen] = useState<string | null>(null)
-  const toggle = (k: string) => setOpen(open === k ? null : k)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [showDetail, setShowDetail] = useState(false)
 
   const load = async()=>{
     if (!globalZip) return
@@ -92,7 +99,7 @@ export function EmergencyAlerts() {
         if (count && count > 0) data = alertData || []
       }
       if(data.length > 0){ setAlerts(data); setStatus('alert'); setLastChecked(new Date().toLocaleTimeString()); return }
-      const res = await fetch(`/api/emergency?zip=${currentZip}`)
+      const res = await fetch(`/api/emergency?zip=${currentZip}&t=${Date.now()}`)
       const json = await res.json()
       setLastChecked(json.lastChecked ? new Date(json.lastChecked).toLocaleTimeString() : new Date().toLocaleTimeString())
       if(json.alerts && json.alerts.length > 0){
@@ -110,92 +117,122 @@ export function EmergencyAlerts() {
     return ()=>{ try { clearInterval(id) } catch {} }
   },[globalZip, filter])
 
+  useEffect(()=>{
+    if(!showDetail) return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const t = setTimeout(()=>{
+      if(selectedId) document.getElementById(`alert-${selectedId}`)?.scrollIntoView({ block:'center' })
+    }, 50)
+    return ()=>{ document.body.style.overflow = prev; clearTimeout(t) }
+  },[showDetail, selectedId])
+
+  const open = (id: string | null) => { setSelectedId(id); setShowDetail(true) }
+  const selected = alerts.find(a => a.id === selectedId) || null
+
   if (!globalZip) return (
     <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
-      <button onClick={() => toggle('loading')} className="font-bold text-left">🚨 {d.loading} {open === 'loading' ? '▴' : '▾'}</button>
-      {open === 'loading' && <p className="text-xs text-white/70 mt-2">{d.scanning}</p>}
+      <p className="font-bold">🚨 {d.loading}</p>
+      <p className="text-xs text-white/70 mt-2">{d.scanning}</p>
     </div>
   )
 
   return (
-    <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white">
-      <button onClick={() => toggle('title')} className="font-bold flex items-center gap-2 text-left">
-        🚨 {d.near.replace('{zip}', zip)} {open === 'title' ? '▴' : '▾'}
-      </button>
+    <>
+      <div className="bg-black/40 backdrop-blur-xl rounded-2xl p-5 border border-white/10 text-white" style={{ pointerEvents:'auto' }}>
+        <p className="font-bold cursor-pointer" onClick={()=>open(alerts[0]?.id || null)}>
+          🚨 {d.near.replace('{zip}', zip)}
+        </p>
 
-      {open === 'title' && (
-        <div className="text-xs text-white/80 mt-3 space-y-2">
-          <div>{status === 'alert' ? `🚨 ${alerts.length} active` : d.allClear.replace('{zip}', zip)}</div>
-          <div>{d.scanning}</div>
-          {lastChecked && <div>Last checked: {lastChecked}</div>}
-          <button onClick={load} className="bg-white/10 text-white px-3 py-1 rounded-full font-black">Refresh now</button>
-        </div>
-      )}
+        {status === 'checking' && <p className="text-sm mt-2 text-white/60 animate-pulse">{d.scanning}</p>}
 
-      {status === 'checking' && <p className="text-sm mt-2 text-white/60 animate-pulse">{d.scanning}</p>}
+        {status === 'clear' && (
+          <div className="mt-2 space-y-2">
+            {alerts.map(a=> (
+              <div key={a.id} onClick={()=>open(a.id)} className="text-sm text-white/80 bg-white/5 hover:bg-white/10 rounded-lg p-2.5 cursor-pointer transition">
+                {(a as any).icon} {miText(a.title)} - {miText(a.message)}
+              </div>
+            ))}
+            {alerts.length===0 && (
+              <p className="text-sm mt-1 text-white/80 cursor-pointer" onClick={()=>open(null)}>
+                {d.allClear.replace('{zip}', zip)}
+              </p>
+            )}
+          </div>
+        )}
 
-      {status === 'clear' && (
-        <div className="mt-2">
-          {alerts.map(a=> (
-            <button key={a.id} onClick={() => toggle(a.id)} className="block w-full text-left text-sm text-white/80 bg-white/5 rounded-lg p-2.5">
-              {(a as any).icon} {a.title} - {a.message} {open === a.id ? '▴' : '▾'}
-              {open === a.id && <span className="block text-xs text-white/70 mt-2">{d.allClear.replace('{zip}', zip)}{lastChecked ? ` • ${lastChecked}` : ''}</span>}
-            </button>
-          ))}
-          {alerts.length===0 && (
-            <button onClick={() => toggle('clear')} className="block text-left text-sm mt-1 text-white/80">
-              {d.allClear.replace('{zip}', zip)} {open === 'clear' ? '▴' : '▾'}
-              {open === 'clear' && <span className="block text-xs text-white/70 mt-2">{d.scanning}{lastChecked ? ` • Last checked: ${lastChecked}` : ''}</span>}
-            </button>
-          )}
-        </div>
-      )}
+        {status === 'alert' && (
+          <div className="mt-3 space-y-2">
+            {alerts.slice(0,3).map(a=> (
+              <div key={a.id} onClick={()=>open(a.id)} className="text-sm bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 rounded-lg p-2.5 cursor-pointer transition">
+                <div className="font-black text-red-200 text-xs">{(a as any).icon || '🚨'} {miText(a.title || a.event)} {a.type? `• ${a.type}` : ''}</div>
+                {(a.message || a.body) && <div className="text-white/80 mt-1 text-xs leading-snug">{miText(a.message || a.body)}</div>}
+                {a.place && <div className="text-white/80 mt-1 text-xs">{miText(a.place)}{a.distanceMiles != null ? ` • ${a.distanceMiles} mi away` : ''}</div>}
+              </div>
+            ))}
+            <p className="text-xs text-white/30 mt-2">{d.refresh}</p>
+          </div>
+        )}
+      </div>
 
-      {status === 'alert' && (
-        <div className="mt-3 space-y-2">
-          {alerts.map(a=> (
-            <div key={a.id} className="text-sm bg-red-500/15 border border-red-500/30 rounded-lg p-2.5">
-              <button onClick={() => toggle(a.id)} className="w-full text-left">
-                <div className="font-black text-red-200 text-xs">{(a as any).icon || '🚨'} {a.title || a.event} {a.type? `• ${a.type}` : ''} {open === a.id ? '▴' : '▾'}</div>
-                {(a.message || a.body) && <div className="text-white/80 mt-1 text-xs leading-snug">{a.message || a.body}</div>}
-                {a.place && <div className="text-white/80 mt-1 text-xs">{a.place}{a.distanceMiles != null ? ` • ${a.distanceMiles} mi away` : ''}</div>}
-              </button>
+      {showDetail && createPortal(
+        <div className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" style={{ pointerEvents:'auto' }} onClick={()=>setShowDetail(false)}>
+          <div className="bg-gradient-to-br from-red-950 via-zinc-900 to-black border border-white/15 rounded-2xl w-full max-w-md shadow-2xl flex flex-col" style={{ pointerEvents:'auto', height:'85vh', maxHeight:'85vh' }} onClick={e=>e.stopPropagation()}>
+            <div className="p-5 pb-3 shrink-0">
+              <div className="flex items-start justify-between">
+                <div>
+                  <div className="text-xs font-black tracking-widest text-red-400">🚨 {d.near.replace('{zip}', zip)}</div>
+                  <div className="text-white font-black text-sm mt-1">
+                    {status === 'alert' ? `${alerts.length} active` : d.allClear.replace('{zip}', zip)}
+                  </div>
+                  <div className="text-white/50 text-xs mt-1">{d.scanning}{lastChecked ? ` • ${lastChecked}` : ''}</div>
+                </div>
+                <button onClick={()=>setShowDetail(false)} className="bg-white/10 text-white w-8 h-8 rounded-full font-black leading-none shrink-0">×</button>
+              </div>
+            </div>
 
-              {open === a.id && (
-                <div className="text-xs text-white/80 mt-3 space-y-1">
-                  {a.magnitude != null && <div>📈 Magnitude: {a.magnitude}</div>}
-                  {a.place && <div>📍 {a.place}</div>}
-                  {a.distanceMiles != null && <div>🧭 {a.distanceMiles} miles from {zip}</div>}
-                  {a.depthKm != null && <div>⬇️ Depth: {a.depthKm} km</div>}
-                  {a.time && <div>🕒 {new Date(a.time).toLocaleString()}</div>}
-                  {a.felt != null && <div>👥 Felt reports: {a.felt}</div>}
-                  <div>🌊 Tsunami: {a.tsunami ? 'Yes' : 'No'}</div>
-                  {a.alertLevel && <div>⚠️ Alert level: {a.alertLevel}</div>}
-                  {a.status && <div>Status: {a.status}</div>}
-                  {(a.message || a.body) && <div>{a.message || a.body}</div>}
-                  {a.url && (
-                    <a href={a.url} target="_blank" rel="noreferrer" className="inline-block bg-white/10 text-white px-3 py-1 rounded-full font-black mt-1">
-                      USGS details ↗
-                    </a>
-                  )}
+            <div className="overflow-y-auto overscroll-contain px-5 flex-1" style={{ WebkitOverflowScrolling:'touch' } as any} onWheel={e=>e.stopPropagation()}>
+              {alerts.length===0 ? (
+                <div className="bg-white/5 border border-white/10 rounded-xl p-3 text-white/70 text-sm">{d.allClear.replace('{zip}', zip)}</div>
+              ) : (
+                <div className="space-y-3 pb-2">
+                  {alerts.map(a=>{
+                    const isSel = a.id === selectedId
+                    return (
+                      <div key={a.id} id={`alert-${a.id}`} onClick={()=>setSelectedId(a.id)}
+                        className={isSel ? 'bg-red-500/15 border border-red-400/50 rounded-xl p-3 cursor-pointer' : 'bg-white/5 border border-white/10 rounded-xl p-3 cursor-pointer'}>
+                        <div className="text-white font-black text-sm leading-snug">{(a as any).icon || '🚨'} {miText(a.title || a.event || a.message)}{a.type ? ` • ${a.type}` : ''}</div>
+                        {(a.message || a.body) && <div className="text-white/80 text-sm mt-2 leading-relaxed">{miText(a.message || a.body)}</div>}
+                        <div className="text-white/70 text-xs mt-2 space-y-1">
+                          {a.magnitude != null && <div>📈 Magnitude: {a.magnitude}</div>}
+                          {a.place && <div>📍 {miText(a.place)}</div>}
+                          {a.distanceMiles != null && <div>🧭 {a.distanceMiles} miles from {zip}</div>}
+                          {a.depthKm != null && <div>⬇ Depth: {Math.round(a.depthKm * 0.621371 * 10) / 10} mi</div>}
+                          {a.time && <div>🕒 {new Date(a.time).toLocaleString()}</div>}
+                          {a.felt != null && <div>👥 Felt reports: {a.felt}</div>}
+                          {a.magnitude != null && <div>🌊 Tsunami: {a.tsunami ? 'Yes' : 'No'}</div>}
+                          {a.alertLevel && <div>⚠ Alert level: {a.alertLevel}</div>}
+                          {a.status && <div>Status: {a.status}</div>}
+                        </div>
+                      </div>
+                    )
+                  })}
                 </div>
               )}
             </div>
-          ))}
 
-          <button onClick={() => toggle('refresh')} className="block text-left text-xs text-white/30 mt-2 hover:text-white/60">
-            {d.refresh} {open === 'refresh' ? '▴' : '▾'}
-          </button>
-          {open === 'refresh' && (
-            <div className="text-xs text-white/80 mt-2 space-y-2">
-              <div>{d.scanning}</div>
-              {lastChecked && <div>Last checked: {lastChecked}</div>}
-              <button onClick={load} className="bg-white/10 text-white px-3 py-1 rounded-full font-black">Refresh now</button>
+            <div className="flex gap-2 p-5 pt-3 shrink-0">
+              <button onClick={load} className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">↻</button>
+              {selected?.url && (
+                <a href={selected.url} target="_blank" rel="noreferrer" className="bg-white/10 text-white text-xs font-black px-3 py-2 rounded-full border border-white/20">USGS ↗</a>
+              )}
+              <button onClick={()=>setShowDetail(false)} className="flex-1 bg-white text-black text-xs font-black px-3 py-2 rounded-full hover:bg-red-400 transition">OK</button>
             </div>
-          )}
-        </div>
+          </div>
+        </div>,
+        document.body
       )}
-    </div>
+    </>
   )
 }
 export default EmergencyAlerts
