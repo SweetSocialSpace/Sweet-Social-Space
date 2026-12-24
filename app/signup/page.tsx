@@ -50,9 +50,7 @@ export default function SignupPage() {
         if (lat != null && lon != null) setCoords({ lat: Number(lat), lon: Number(lon) })
         setZipStatus('found')
       } else {
-        setZipStatus('found')
-      } else {
-        setZipStatus('notfound')
+      setZipStatus('notfound')
       }
     } catch {
       setZipStatus('notfound')
