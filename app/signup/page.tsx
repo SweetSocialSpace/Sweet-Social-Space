@@ -37,12 +37,19 @@ export default function SignupPage() {
     try {
       const res = await fetch(`/api/zips?zip=${encodeURIComponent(z)}`, { cache: 'no-store' }).then(r => r.json())
       if (res?.city && res.city !== 'your area') {
-        setCity(res.city)
-        if (res.state) setState(res.state)
-        if (res.country) setCountry(res.country)
+        // API may return "San Jose, CA" combined — split it apart.
+        const parts = String(res.city).split(',').map((s: string) => s.trim()).filter(Boolean)
+        setCity(parts[0] || res.city)
+        const st = res.state || res.state_code || res.region || parts[1] || ''
+        if (st) setState(st)
+        const ctry = res.country || res.country_name || res.country_code || parts[2] || ''
+        if (ctry) setCountry(ctry)
+        else if (/^\d{5}(-\d{4})?$/.test(z)) setCountry('United States')
         const lat = res.lat ?? res.latitude
         const lon = res.lon ?? res.lng ?? res.longitude
         if (lat != null && lon != null) setCoords({ lat: Number(lat), lon: Number(lon) })
+        setZipStatus('found')
+      } else {
         setZipStatus('found')
       } else {
         setZipStatus('notfound')
