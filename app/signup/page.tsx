@@ -25,9 +25,58 @@ export default function SignupPage() {
   const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [msg, setMsg] = useState('')
   const [loading, setLoading] = useState(false)
+  const [awaitingEmail, setAwaitingEmail] = useState(false)
   const lookupTimer = useRef<any>(null)
 
+  // Permissions decided HERE on signup, not after login.
+  // Location: must tap Enable and answer the browser popup.
+  // Notifications: optional.
+  const [locChoice, setLocChoice] = useState<'granted'|'denied'|null>(null)
+  const [gps, setGps] = useState<{ lat: number; lon: number } | null>(null)
+  const [notifChoice, setNotifChoice] = useState<'granted'|'denied'|null>(null)
+
   const touch = (k: string) => setTouched(t => ({ ...t, [k]: true }))
+
+  // If this browser already granted either permission, pre-fill it.
+  useEffect(() => {
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') setNotifChoice('granted')
+      if (navigator.permissions) {
+        navigator.permissions.query({ name: 'geolocation' as any }).then((p: any) => {
+          if (p.state === 'granted') {
+            navigator.geolocation.getCurrentPosition(
+              pos => {
+                setGps({ lat: Math.round(pos.coords.latitude * 1000) / 1000, lon: Math.round(pos.coords.longitude * 1000) / 1000 })
+                setLocChoice('granted')
+              },
+              () => {},
+              { enableHighAccuracy: false, timeout: 10000 }
+            )
+          }
+        }).catch(() => {})
+      }
+    } catch {}
+  }, [])
+
+  const enableLocation = () => {
+    if (!navigator.geolocation) { setLocChoice('denied'); return }
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        // Rounded to ~1 block. Exact position is never stored or shared.
+        setGps({ lat: Math.round(pos.coords.latitude * 1000) / 1000, lon: Math.round(pos.coords.longitude * 1000) / 1000 })
+        setLocChoice('granted')
+      },
+      () => setLocChoice('denied'),
+      { enableHighAccuracy: false, timeout: 10000 }
+    )
+  }
+
+  const enableNotifications = async () => {
+    try {
+      const r = await Notification.requestPermission()
+      setNotifChoice(r === 'granted' ? 'granted' : 'denied')
+    } catch { setNotifChoice('denied') }
+  }
 
   // AUTO-FILL city/state/country/coords from ZIP, anywhere in the world.
   const lookupZip = async (zipValue: string) => {
@@ -37,7 +86,6 @@ export default function SignupPage() {
     try {
       const res = await fetch(`/api/zips?zip=${encodeURIComponent(z)}`, { cache: 'no-store' }).then(r => r.json())
       if (res?.city && res.city !== 'your area') {
-        // API may return "San Jose, CA" combined — split it apart.
         const parts = String(res.city).split(',').map((s: string) => s.trim()).filter(Boolean)
         setCity(parts[0] || res.city)
         const st = res.state || res.state_code || res.region || parts[1] || ''
@@ -50,7 +98,7 @@ export default function SignupPage() {
         if (lat != null && lon != null) setCoords({ lat: Number(lat), lon: Number(lon) })
         setZipStatus('found')
       } else {
-      setZipStatus('notfound')
+        setZipStatus('notfound')
       }
     } catch {
       setZipStatus('notfound')
@@ -75,8 +123,9 @@ export default function SignupPage() {
     if (!city.trim()) e.city = 'City is required'
     if (!country.trim()) e.country = 'Country is required'
     if (!language) e.language = 'Pick your language'
+    if (!locChoice) e.location = 'Tap Enable Location below so your Block Map and feed are accurate'
     return e
-  }, [displayName, email, password, confirm, zip, zipStatus, city, country, language])
+  }, [displayName, email, password, confirm, zip, zipStatus, city, country, language, locChoice])
 
   const missing = Object.values(errors)
   const valid = missing.length === 0 && zipStatus !== 'checking'
@@ -111,14 +160,20 @@ export default function SignupPage() {
             lat: coords?.lat ?? null,
             lon: coords?.lon ?? null,
             lng: coords?.lon ?? null,
+            location_permission: locChoice,
+            gps_lat: gps?.lat ?? null,
+            gps_lon: gps?.lon ?? null,
+            notifications_permission: notifChoice ?? 'skipped',
           },
-          emailRedirectTo: `${window.location.origin}/login`,
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=/feed`,
         },
       })
       if (error) throw error
+      // Permissions were decided on signup. Never show the feed wall.
+      try { localStorage.setItem('sss_permissions_decided', '1') } catch {}
       if (!data.session) {
-        setMsg('Account created! Check your email to confirm, then sign in. Check spam folder too.')
-        setTimeout(() => router.push('/login'), 2000)
+        setAwaitingEmail(true)
+        setMsg(`Almost in! We sent a verification link to ${email.trim().toLowerCase()}. Click it to verify your email and enter your area feed. Check spam or promotions too.`)
         return
       }
       setMsg('Account created! Taking you to your area feed...')
@@ -137,7 +192,7 @@ export default function SignupPage() {
       <div className="absolute inset-0 bg-black/50" />
       <div className="relative z-10 max-w-7xl w-full grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] gap-10 items-center">
         <div className="text-left">
-          <h1 className="text-5xl font-black text-white leading-tight drop-shadow-xl">Facebook shows you the world.<br/>We show you your area.</h1>
+          <h1 className="text-5xl font-black text-white leading-tight drop-shadow-xl">【entity-Facebook¦canonical_name=Facebook】 shows you the world.<br/>We show you your area.</h1>
           <p className="mt-6 text-lg text-white/90 font-semibold">Your neighbor has a free couch. Another needs a job. Someone nearby just posted an update.</p>
           <p className="mt-4 text-base text-white/70">Sweet Social Space is personalized to your area within {radius} miles of YOU — wherever you are in the world. Local feed, local focus.</p>
           <div className="mt-4 bg-white/10 border border-white/20 rounded-xl p-4">
@@ -162,6 +217,7 @@ export default function SignupPage() {
             <div>
               <input type="email" value={email} onChange={e=>setEmail(e.target.value)} onBlur={()=>touch('email')} placeholder="Your email address *" className={inputCls('email')} autoComplete="email" />
               {fieldErr('email')}
+              <p className="text-xs text-white/50 mt-1">We will send a verification link to this email.</p>
             </div>
             <div>
               <input type="password" value={password} onChange={e=>setPassword(e.target.value)} onBlur={()=>touch('password')} placeholder="Create a password (8+ characters) *" className={inputCls('password')} autoComplete="new-password" />
@@ -177,7 +233,7 @@ export default function SignupPage() {
               <p className="text-xs font-black tracking-widest text-white/50 mb-2 uppercase">Where are you? (Required)</p>
               <div className="bg-blue-500/10 border border-blue-500/30 rounded-xl p-3 mb-3">
                 <p className="text-xs text-blue-200 font-semibold">🔒 Your Privacy Protected</p>
-                <p className="text-xs text-white/70 mt-1">We use your zip code (not GPS tracking) to show you posts, weather, and alerts near you. Your exact address is never shared.</p>
+                <p className="text-xs text-white/70 mt-1">Your feed runs on your zip code. Location only sharpens your Block Map and distances, rounded to about a block. Your exact address is never shared.</p>
               </div>
 
               <div>
@@ -223,7 +279,39 @@ export default function SignupPage() {
               </div>
             </div>
 
-            {!valid && (
+            <div className="pt-2 border-t border-white/10 space-y-3">
+              <p className="text-xs font-black tracking-widest text-white/50 uppercase">Permissions</p>
+
+              <div className="flex justify-between items-start gap-3 bg-amber-500/10 rounded-xl p-3 border border-amber-500/30">
+                <div className="flex-1">
+                  <p className="text-white font-bold text-xs">📍 Location *</p>
+                  <p className="text-white/60 text- mt-1 leading-tight">Needed for your Block Map, The Drop in your zip, and accurate distances. Rounded to about a block, never your exact address.</p>
+                  {locChoice === 'granted' && <p className="text-emerald-300 text- mt-1 font-bold">✓ Granted</p>}
+                  {locChoice === 'denied' && <p className="text-amber-300 text- mt-1 font-bold">Denied. Your feed will use your ZIP center. You can enable it later in browser settings.</p>}
+                </div>
+                {locChoice !== 'granted' && (
+                  <button type="button" onClick={enableLocation} className="bg-white text-black text- font-black px-3 py-2 rounded-full hover:bg-white/90 shrink-0">
+                    Enable Location
+                  </button>
+                )}
+              </div>
+
+              <div className="flex justify-between items-start gap-3 bg-white/[0.05] rounded-xl p-3 border border-white/10">
+                <div className="flex-1">
+                  <p className="text-white font-bold text-xs">🔔 Notifications (optional)</p>
+                  <p className="text-white/60 text- mt-1 leading-tight">Likes, replies, The Drop at 10AM, and neighbors going live. No spam.</p>
+                  {notifChoice === 'granted' && <p className="text-emerald-300 text- mt-1 font-bold">✓ Granted</p>}
+                  {notifChoice === 'denied' && <p className="text-amber-300 text- mt-1 font-bold">Denied. You can enable it later in browser settings.</p>}
+                </div>
+                {notifChoice !== 'granted' && (
+                  <button type="button" onClick={enableNotifications} className="bg-white/10 border border-white/20 text-white text- font-black px-3 py-2 rounded-full hover:bg-white/20 shrink-0">
+                    Enable
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {!valid && !awaitingEmail && (
               <div className="bg-white/5 border border-white/10 rounded-xl p-3">
                 <p className="text-xs font-black text-white/60 uppercase tracking-widest mb-1">Still needed</p>
                 <ul className="text-xs text-white/70 space-y-0.5">
@@ -233,8 +321,8 @@ export default function SignupPage() {
               </div>
             )}
 
-            <button disabled={loading || !valid} type="submit" className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black py-3 rounded-full mt-2">
-              {loading ? 'Creating...' : valid ? 'Sign up — See Your Area Feed' : 'Fill in every * box to continue'}
+            <button disabled={loading || !valid || awaitingEmail} type="submit" className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black py-3 rounded-full mt-2">
+              {loading ? 'Creating...' : awaitingEmail ? 'Check your email to verify' : valid ? 'Sign up — See Your Area Feed' : 'Fill in every * box to continue'}
             </button>
           </form>
           {msg && <p className="mt-4 text-center text-sm text-white bg-white/10 p-2 rounded-lg break-words">{msg}</p>}
