@@ -1,7 +1,7 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import {LANGUAGE_NAMES,useLanguage} from '@/lib/language-context'
+import { LANGUAGE_NAMES, useLanguage } from '@/lib/language-context'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 
@@ -9,67 +9,116 @@ export default function SignupPage() {
   const supabase = createClient()
   const router = useRouter()
   const { language, setLanguage } = useLanguage()
+
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [zip, setZip] = useState('')
   const [city, setCity] = useState('')
+  const [state, setState] = useState('')
   const [country, setCountry] = useState('')
+  const [crossStreets, setCrossStreets] = useState('')
+  const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(null)
+  const [zipStatus, setZipStatus] = useState<'idle'|'checking'|'found'|'notfound'>('idle')
   const [radius, setRadius] = useState('5')
+  const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [msg, setMsg] = useState('')
   const [loading, setLoading] = useState(false)
+  const lookupTimer = useRef<any>(null)
 
-  // AUTO-FILL city/country from internet via zip - GLOBAL automation
+  const touch = (k: string) => setTouched(t => ({ ...t, [k]: true }))
+
+  // AUTO-FILL city/state/country/coords from ZIP, anywhere in the world.
   const lookupZip = async (zipValue: string) => {
-    if (!zipValue || zipValue.length < 3) return
+    const z = zipValue.trim()
+    if (z.length < 3) { setZipStatus('idle'); return }
+    setZipStatus('checking')
     try {
-      const res = await fetch(`/api/zips?zip=${zipValue.trim()}`, { cache: 'no-store' }).then(r=>r.json())
-      if (res?.city && res.city !== 'your area') setCity(res.city)
-      if (res?.state || res?.country) setCountry(res.country || res.state || country)
-    } catch {}
+      const res = await fetch(`/api/zips?zip=${encodeURIComponent(z)}`, { cache: 'no-store' }).then(r => r.json())
+      if (res?.city && res.city !== 'your area') {
+        setCity(res.city)
+        if (res.state) setState(res.state)
+        if (res.country) setCountry(res.country)
+        const lat = res.lat ?? res.latitude
+        const lon = res.lon ?? res.lng ?? res.longitude
+        if (lat != null && lon != null) setCoords({ lat: Number(lat), lon: Number(lon) })
+        setZipStatus('found')
+      } else {
+        setZipStatus('notfound')
+      }
+    } catch {
+      setZipStatus('notfound')
+    }
   }
+
+  const onZipChange = (v: string) => {
+    setZip(v)
+    setCoords(null)
+    clearTimeout(lookupTimer.current)
+    lookupTimer.current = setTimeout(() => lookupZip(v), 500)
+  }
+
+  const errors = useMemo(() => {
+    const e: Record<string, string> = {}
+    if (displayName.trim().length < 2) e.name = 'Enter your name'
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = 'Enter a valid email'
+    if (password.length < 8) e.password = 'Password needs at least 8 characters'
+    if (confirm !== password) e.confirm = 'Passwords do not match'
+    if (zip.trim().length < 3) e.zip = 'Enter your ZIP / postal code'
+    else if (zipStatus === 'notfound') e.zip = 'We could not find that ZIP. Check it, or fill city/state/country below.'
+    if (!city.trim()) e.city = 'City is required'
+    if (!country.trim()) e.country = 'Country is required'
+    if (!language) e.language = 'Pick your language'
+    return e
+  }, [displayName, email, password, confirm, zip, zipStatus, city, country, language])
+
+  const missing = Object.values(errors)
+  const valid = missing.length === 0 && zipStatus !== 'checking'
+
+  const fieldErr = (k: string) =>
+    touched[k] && errors[k] ? <p className="text-xs font-bold text-red-300 mt-1">{errors[k]}</p> : null
+
+  const inputCls = (k: string) =>
+    `w-full p-3 rounded-xl bg-white text-black font-semibold outline-none ${touched[k] && errors[k] ? 'ring-2 ring-red-400' : ''}`
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!displayName.trim() || !zip.trim() || !city.trim() || !country.trim()) {
-      setMsg('Name, Zip, City, Country required.')
-      return
-    }
+    setTouched({ name:true, email:true, password:true, confirm:true, zip:true, city:true, country:true, language:true })
+    if (!valid) { setMsg('Please fill in every required box marked *.'); return }
     setLoading(true)
     setMsg('Creating account...')
-
     try {
       const { data, error } = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
         password,
         options: {
-          data: { 
-            display_name: displayName.trim(), 
-            username: displayName.trim(), 
-            zip_code: zip.trim(), 
-            city: city.trim(), 
+          data: {
+            display_name: displayName.trim(),
+            username: displayName.trim(),
+            zip_code: zip.trim(),
+            city: city.trim(),
+            state: state.trim(),
             country: country.trim(),
+            cross_streets: crossStreets.trim(),
             preferred_language: language,
             radius_mi: radius,
-            lat: null, // will be filled by /api/zips on backend
-            lon: null
+            lat: coords?.lat ?? null,
+            lon: coords?.lon ?? null,
+            lng: coords?.lon ?? null,
           },
-          emailRedirectTo: `${window.location.origin}/login`
-        }
+          emailRedirectTo: `${window.location.origin}/login`,
+        },
       })
-      
       if (error) throw error
-
       if (!data.session) {
         setMsg('Account created! Check your email to confirm, then sign in. Check spam folder too.')
         setTimeout(() => router.push('/login'), 2000)
         return
       }
-
       setMsg('Account created! Taking you to your area feed...')
       router.push('/feed')
       router.refresh()
-
     } catch (err: any) {
       setMsg(err.message || 'Signup failed. Check console (F12).')
     } finally {
@@ -85,7 +134,7 @@ export default function SignupPage() {
         <div className="text-left">
           <h1 className="text-5xl font-black text-white leading-tight drop-shadow-xl">Facebook shows you the world.<br/>We show you your area.</h1>
           <p className="mt-6 text-lg text-white/90 font-semibold">Your neighbor has a free couch. Another needs a job. Someone nearby just posted an update.</p>
-         <p className="mt-4 text-base text-white/70">Sweet Social Space is personalized to your area within {radius} miles of YOU — wherever you are in the world. Local feed, local focus.</p>
+          <p className="mt-4 text-base text-white/70">Sweet Social Space is personalized to your area within {radius} miles of YOU — wherever you are in the world. Local feed, local focus.</p>
           <div className="mt-4 bg-white/10 border border-white/20 rounded-xl p-4">
             <p className="text-sm font-bold text-white">📍 Why we need your location:</p>
             <ul className="text-sm text-white/80 mt-2 space-y-1">
@@ -97,52 +146,90 @@ export default function SignupPage() {
           </div>
           <p className="mt-6 text-sm font-bold text-white/50 tracking-widest uppercase">Speak Freely. Love Your Neighbor.</p>
         </div>
+
         <div className="w-full bg-black/40 backdrop-blur-xl rounded-2xl border border-white/10 p-8 shadow-2xl">
           <h2 className="text-3xl font-black text-white text-center mb-4">Join Your Area</h2>
-          <form onSubmit={handleSignup} className="space-y-3">
-            <input type="text" value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder="Your name *" className="w-full p-3 rounded-xl bg-white text-black font-semibold" required />
-            <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Your email address *" className="w-full p-3 rounded-xl bg-white text-black font-semibold" required />
-            <input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Create a password *" className="w-full p-3 rounded-xl bg-white text-black font-semibold" required />
+          <form onSubmit={handleSignup} className="space-y-3" noValidate>
+            <div>
+              <input type="text" value={displayName} onChange={e=>setDisplayName(e.target.value)} onBlur={()=>touch('name')} placeholder="Your name *" className={inputCls('name')} autoComplete="name" />
+              {fieldErr('name')}
+            </div>
+            <div>
+              <input type="email" value={email} onChange={e=>setEmail(e.target.value)} onBlur={()=>touch('email')} placeholder="Your email address *" className={inputCls('email')} autoComplete="email" />
+              {fieldErr('email')}
+            </div>
+            <div>
+              <input type="password" value={password} onChange={e=>setPassword(e.target.value)} onBlur={()=>touch('password')} placeholder="Create a password (8+ characters) *" className={inputCls('password')} autoComplete="new-password" />
+              {fieldErr('password')}
+            </div>
+            <div>
+              <input type="password" value={confirm} onChange={e=>setConfirm(e.target.value)} onBlur={()=>touch('confirm')} placeholder="Confirm password *" className={inputCls('confirm')} autoComplete="new-password" />
+              {fieldErr('confirm')}
+              {confirm && confirm === password && <p className="text-xs font-bold text-emerald-300 mt-1">✓ Passwords match</p>}
+            </div>
+
             <div className="pt-2 border-t border-white/10">
-             <p className="text-xs font-black tracking-widest text-white/50 mb-2 uppercase">Where are you? (Required)</p>
+              <p className="text-xs font-black tracking-widest text-white/50 mb-2 uppercase">Where are you? (Required)</p>
               <div className="bg-blue-500/10 border border-blue-500/30 rounded-xl p-3 mb-3">
                 <p className="text-xs text-blue-200 font-semibold">🔒 Your Privacy Protected</p>
                 <p className="text-xs text-white/70 mt-1">We use your zip code (not GPS tracking) to show you posts, weather, and alerts near you. Your exact address is never shared.</p>
               </div>
-              <input type="text" value={zip} onChange={e=>{setZip(e.target.value); lookupZip(e.target.value)}} onBlur={e=>lookupZip(e.target.value)} placeholder="Zip / Postal Code *" className="w-full p-3 rounded-xl bg-white text-black font-semibold" required />
-              <div className="grid grid-cols-2 gap-3 mt-3">
-                <div className="mt-3">
-  <label className="text-xs font-black tracking-widest text-white/50 uppercase">
-    Preferred language
-  </label>
 
-  <select
-    value={language}
-    onChange={(e) => setLanguage(e.target.value as any)}
-    className="w-full mt-1 p-3 rounded-xl bg-white text-black font-semibold"
-  >
-    {Object.entries(LANGUAGE_NAMES).map(([code, name]) => (
-      <option key={code} value={code}>
-        {name}
-      </option>
-    ))}
-  </select>
-</div>
-                <input type="text" value={city} onChange={e=>setCity(e.target.value)} placeholder="City *" className="w-full p-3 rounded-xl bg-white text-black font-semibold" required />
-                <input type="text" value={country} onChange={e=>setCountry(e.target.value)} placeholder="Country *" className="w-full p-3 rounded-xl bg-white text-black font-semibold" required />
+              <div>
+                <input type="text" value={zip} onChange={e=>onZipChange(e.target.value)} onBlur={e=>{ touch('zip'); lookupZip(e.target.value) }} placeholder="Zip / Postal Code *" className={inputCls('zip')} autoComplete="postal-code" />
+                {zipStatus === 'checking' && <p className="text-xs font-bold text-white/60 mt-1">Checking ZIP…</p>}
+                {zipStatus === 'found' && <p className="text-xs font-bold text-emerald-300 mt-1">✓ {city}{state ? `, ${state}` : ''}{country ? ` • ${country}` : ''}</p>}
+                {fieldErr('zip')}
               </div>
-              <div className="mt-3">
-                <label className="text-xs font-black tracking-widest text-white/50 uppercase">Feed radius</label>
-                <select value={radius} onChange={e=>setRadius(e.target.value)} className="w-full mt-1 p-3 rounded-xl bg-white text-black font-semibold">
-                  <option value="5">5 miles</option>
-                  <option value="10">10 miles</option>
-                  <option value="15">15 miles</option>
-                  <option value="20">20 miles</option>
-                </select>
+
+              <div className="grid grid-cols-2 gap-3 mt-3">
+                <div>
+                  <input type="text" value={city} onChange={e=>setCity(e.target.value)} onBlur={()=>touch('city')} placeholder="City *" className={inputCls('city')} autoComplete="address-level2" />
+                  {fieldErr('city')}
+                </div>
+                <input type="text" value={state} onChange={e=>setState(e.target.value)} placeholder="State / Province" className="w-full p-3 rounded-xl bg-white text-black font-semibold" autoComplete="address-level1" />
+                <div>
+                  <input type="text" value={country} onChange={e=>setCountry(e.target.value)} onBlur={()=>touch('country')} placeholder="Country *" className={inputCls('country')} autoComplete="country-name" />
+                  {fieldErr('country')}
+                </div>
+                <input type="text" value={crossStreets} onChange={e=>setCrossStreets(e.target.value)} placeholder="Cross streets (optional)" className="w-full p-3 rounded-xl bg-white text-black font-semibold" />
+              </div>
+              <p className="text-xs text-white/50 mt-1">Cross streets help neighbors place you. No exact address needed.</p>
+
+              <div className="grid grid-cols-2 gap-3 mt-3">
+                <div>
+                  <label className="text-xs font-black tracking-widest text-white/50 uppercase">Preferred language *</label>
+                  <select value={language} onChange={e=>setLanguage(e.target.value as any)} onBlur={()=>touch('language')} className="w-full mt-1 p-3 rounded-xl bg-white text-black font-semibold">
+                    {Object.entries(LANGUAGE_NAMES).map(([code, name]) => (
+                      <option key={code} value={code}>{name}</option>
+                    ))}
+                  </select>
+                  {fieldErr('language')}
+                </div>
+                <div>
+                  <label className="text-xs font-black tracking-widest text-white/50 uppercase">Feed radius</label>
+                  <select value={radius} onChange={e=>setRadius(e.target.value)} className="w-full mt-1 p-3 rounded-xl bg-white text-black font-semibold">
+                    <option value="5">5 miles</option>
+                    <option value="10">10 miles</option>
+                    <option value="15">15 miles</option>
+                    <option value="20">20 miles</option>
+                  </select>
+                </div>
               </div>
             </div>
-            <button disabled={loading} type="submit" className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white font-black py-3 rounded-full mt-2">
-              {loading ? 'Creating...' : 'Sign up — See Your Area Feed'}
+
+            {!valid && (
+              <div className="bg-white/5 border border-white/10 rounded-xl p-3">
+                <p className="text-xs font-black text-white/60 uppercase tracking-widest mb-1">Still needed</p>
+                <ul className="text-xs text-white/70 space-y-0.5">
+                  {missing.map((m,i)=>(<li key={i}>• {m}</li>))}
+                  {zipStatus === 'checking' && <li>• Checking your ZIP…</li>}
+                </ul>
+              </div>
+            )}
+
+            <button disabled={loading || !valid} type="submit" className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black py-3 rounded-full mt-2">
+              {loading ? 'Creating...' : valid ? 'Sign up — See Your Area Feed' : 'Fill in every * box to continue'}
             </button>
           </form>
           {msg && <p className="mt-4 text-center text-sm text-white bg-white/10 p-2 rounded-lg break-words">{msg}</p>}
